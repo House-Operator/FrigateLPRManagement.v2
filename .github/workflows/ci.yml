@@ -15,6 +15,10 @@ env:
   APP_ENV: "dev"
   SECRET_KEY: "ci-secret-key-ci-secret-key-ci-secret-key-0123456789"
 
+# Minimal default GITHUB_TOKEN for every job — checkout + local build only.
+permissions:
+  contents: read
+
 jobs:
   static:
     name: Lint · Types · Contracts

@@ -22,23 +22,9 @@ env:
   TRIVY_VERSION: "0.77.0"
 
 jobs:
-  codeql:
-    name: CodeQL (Python)
-    if: vars.ENABLE_CODE_SCANNING == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
-        with:
-          languages: python
-          queries: security-extended
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
-        with:
-          category: "/language:python"
-
+  # CodeQL runs via GitHub default setup (actions/python/js-ts, extended suite) —
+  # not a job here, since an advanced workflow job conflicts with default setup.
+  # The Trivy/hadolint SARIF uploads below still land in the Security tab.
   pip-audit:
     name: pip-audit (Python deps)
     runs-on: ubuntu-latest
