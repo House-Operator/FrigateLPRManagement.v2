@@ -18,9 +18,9 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/ogizhelev/frigate-lpr
+  IMAGE: ghcr.io/house-operator/frigate-lpr
   CHART_DIR: charts/frigate-lpr
-  CHART_REGISTRY: oci://ghcr.io/ogizhelev/charts
+  CHART_REGISTRY: oci://ghcr.io/house-operator/charts
   HELM_VERSION: "v3.16.4"
 
 jobs:

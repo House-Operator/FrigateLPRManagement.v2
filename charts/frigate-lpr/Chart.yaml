@@ -8,9 +8,9 @@ type: application
 # Chart version — bump on chart changes. appVersion tracks the app image tag.
 version: 0.0.6
 appVersion: "0.0.6"
-home: https://github.com/ogizhelev/FrigateLPRManagement.v2
+home: https://github.com/House-Operator/FrigateLPRManagement.v2
 sources:
-  - https://github.com/ogizhelev/FrigateLPRManagement.v2
+  - https://github.com/House-Operator/FrigateLPRManagement.v2
 maintainers:
   - name: ogizhelev
 keywords:

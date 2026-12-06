@@ -1,0 +1,15 @@
+# Trivy ignore file — ACCEPTED risks with justification (VEX-style).
+# Reviewed exceptions only. Each entry must say WHY it is not exploitable here
+# and WHEN it can be removed. Keep this list short; prefer fixing over ignoring.
+
+# cryptography PKCS#7 / X.509 path-building vulnerabilities.
+#   CVE-2026-69247 — PKCS#7 EnvelopedData Bleichenbacher oracle (fixed in 50.0.0)
+#   CVE-2026-69249 — duplicate self-signed intermediates path-building (fixed in 49.0.0)
+# NOT REACHABLE: this service uses cryptography only for symmetric Fernet token
+# encryption (see app/*). It never decrypts PKCS#7 EnvelopedData nor performs
+# X.509 certificate path validation, so neither code path is exercised.
+# WHY NOT BUMPED: cryptography>=50 forces aioesphomeapi (the ESPHome ratgdo
+# door-control client — safety-relevant) to downgrade. Accept until aioesphomeapi
+# supports cryptography>=50; Dependabot will open that bump when available.
+CVE-2026-69247
+CVE-2026-69249
