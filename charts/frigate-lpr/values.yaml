@@ -228,7 +228,7 @@ postgresql:
   auth:
     username: lpr
     database: frigate_lpr
-    password: ""                    # REQUIRED when enabled (unless existingSecret)
+    # password:                  # REQUIRED when enabled (unless existingSecret)
     existingSecret: ""              # optional: secret holding the password
     existingSecretPasswordKey: POSTGRES_PASSWORD
   persistence:
@@ -250,7 +250,7 @@ redis:
     pullPolicy: IfNotPresent
   auth:
     enabled: true
-    password: ""                    # REQUIRED when enabled (unless existingSecret)
+    # password:                  # REQUIRED when enabled (unless existingSecret)
     existingSecret: ""              # optional: secret holding the password
     existingSecretPasswordKey: REDIS_PASSWORD
   persistence:
@@ -270,9 +270,9 @@ externalDatabase:
   port: 5432
   user: lpr
   database: frigate_lpr
-  password: ""
+  # password:
 externalRedis:
   host: ""
   port: 6379
   db: 0
-  password: ""
+  # password:
