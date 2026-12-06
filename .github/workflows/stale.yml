@@ -1,0 +1,79 @@
+name: Stale
+
+# Daily housekeeping, combined into one file with two jobs:
+#   - stale          : mark then close inactive issues/PRs (actions/stale)
+#   - prune-branches : warn on then delete long-abandoned branches
+# Hosted runners, GITHUB_TOKEN only (no Vault). Actions are SHA-pinned with a
+# version comment so Dependabot (github-actions ecosystem) keeps them fresh.
+# The schedule minute is off :00 to dodge GitHub's top-of-hour scheduled-run
+# congestion (which can delay a 0-minute cron by many minutes).
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # ~02:17 UTC daily
+  workflow_dispatch: {}
+
+# Least privilege by default; each job widens only what it needs.
+permissions:
+  contents: read
+
+concurrency:
+  group: stale-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    name: Stale issues + PRs
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write # label/comment/close issues
+      pull-requests: write # label/comment/close PRs
+      contents: write # delete-branch on closed stale PRs
+    steps:
+      - uses: actions/stale@5bef64f19d7facfb25b37b414482c7164d639639 # v9.1.0
+        with:
+          stale-issue-message: >-
+            This issue has been quiet for 17 days, so it has earned the `stale` label
+            and a tiny imaginary cobweb. Still seeing this problem? Leave a comment
+            within 3 days, or the housekeeping bot will close it.
+          stale-pr-message: >-
+            This PR has been marinating for 17 days. The bot has added a pinch of `stale`.
+            Still cooking? Leave a comment with the plan within 3 days, or the bot will
+            close the PR and turn off the stove.
+          close-issue-message: >-
+            After 20 quiet days, the housekeeping bot has closed this issue.
+            If the bug makes a comeback, reopen the issue with the latest details.
+            Bugs do love a sequel.
+          close-pr-message: >-
+            After 20 quiet days, the bot has closed this PR and returned its imaginary
+            “Ship It” stamp to the drawer. Thanks for the work you put into it!
+          days-before-issue-stale: 17
+          days-before-pr-stale: 17
+          days-before-issue-close: 3
+          days-before-pr-close: 3
+          stale-issue-label: stale
+          stale-pr-label: stale
+          operations-per-run: 800
+          delete-branch: true
+
+  prune-branches:
+    name: Remove stale branches
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # delete branches + post the stale-branch comment
+      pull-requests: write # read open PRs (ignore-branches-with-open-prs) + comment
+    steps:
+      - uses: fpicalausa/remove-stale-branches@9b829bc2975ade0c61e64e9613def53ec0732440 # v2.6.1
+        with:
+          dry-run: false
+          exempt-protected-branches: true
+          stale-branch-message: |-
+            @{author}, your branch [{branchName}]({branchUrl}) has gone 60 days without a new commit. The gardening bot has noticed and is reaching for the pruning shears. ✂️
+
+            Want to keep it growing? Delete this comment or push a new commit to the branch within 7 days. Otherwise, the bot will prune it.
+          days-before-branch-stale: 60
+          days-before-branch-delete: 7
+          operations-per-run: 1000
+          ignore-unknown-authors: true
+          default-recipient: ogizhelev
+          ignore-branches-with-open-prs: true
