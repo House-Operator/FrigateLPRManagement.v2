@@ -20,6 +20,16 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: "deps(docker)"
+    ignore:
+      # Stay on Python 3.13 (pyproject requires >=3.13,<3.14) and debian13.
+      # Keep DIGEST refreshes (security patches) but don't bump the minor/major
+      # tag — a 3.14/3.15 builder breaks `uv sync` (no 3.13 interpreter).
+      - dependency-name: "python"
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "gcr.io/distroless/python3-debian13"
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
 
   # Pinned GitHub Actions SHAs.
   - package-ecosystem: "github-actions"
