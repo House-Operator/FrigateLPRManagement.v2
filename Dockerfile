@@ -4,7 +4,7 @@
 # distroless python3 (debian 13): no shell, no pip/apt, minimal attack surface,
 # non-root. Base images are pinned by digest — Dependabot keeps them fresh.
 # ---------------------------------------------------------------------------
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS builder
+FROM python:3.15-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS builder
 
 # uv, pinned by digest.
 COPY --from=ghcr.io/astral-sh/uv:0.11.16@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d /uv /usr/local/bin/uv
