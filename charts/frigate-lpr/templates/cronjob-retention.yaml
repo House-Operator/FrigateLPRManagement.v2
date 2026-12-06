@@ -1,0 +1,50 @@
+{{- if eq (include "frigate-lpr.retentionCronEnabled" .) "true" }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}-retention
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: retention
+spec:
+  schedule: {{ .Values.app.retention.cronJob.schedule | default .Values.app.retention.purgeCron | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            {{- include "frigate-lpr.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: retention
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "frigate-lpr.serviceAccountName" . }}
+          {{- include "frigate-lpr.imagePullSecrets" . | nindent 10 }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          containers:
+            - name: retention
+              image: {{ include "frigate-lpr.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              # One purge then exit. Bypass entrypoint so it does not migrate.
+              command: ["lpr-retention"]
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              env:
+                - name: ENABLE_INGEST
+                  value: "false"
+                - name: RUN_MIGRATIONS
+                  value: "false"
+              envFrom:
+                {{- include "frigate-lpr.envFrom" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              volumeMounts:
+                {{- include "frigate-lpr.volumeMounts" . | nindent 16 }}
+          volumes:
+            {{- include "frigate-lpr.volumes" . | nindent 12 }}
+{{- end }}

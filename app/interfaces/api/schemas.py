@@ -1,0 +1,167 @@
+"""API request/response schemas (pydantic). Secrets are write-only."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from app.domain.values.enums import Role
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class ChangePasswordRequest(BaseModel):
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    email: str
+    role: Role
+    is_active: bool
+    must_change_password: bool
+    created_at: datetime
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
+    role: Role = Role.VIEWER
+
+
+class UserUpdate(BaseModel):
+    role: Role | None = None
+    is_active: bool | None = None
+
+
+class PlateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    plate_number: str
+    normalized_plate_number: str
+    owner_name: str
+    apartment: str | None
+    building: str | None
+    enabled: bool
+    allowed_labels: list[str]
+    user_owner_id: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlateCreate(BaseModel):
+    plate_number: str = Field(min_length=1, max_length=32)
+    owner_name: str = Field(default="", max_length=255)
+    apartment: str | None = None
+    building: str | None = None
+    enabled: bool = True
+    allowed_labels: list[str] = Field(default_factory=list)
+    user_owner_id: int | None = None
+
+
+class PlatePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plate_number: str | None = None
+    owner_name: str | None = None
+    apartment: str | None = None
+    building: str | None = None
+    enabled: bool | None = None
+    allowed_labels: list[str] | None = None
+    user_owner_id: int | None = None
+
+
+class RecognitionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    plate_id: int | None
+    plate_number: str
+    vehicle_name: str | None
+    camera: str
+    recognized_at: datetime
+    garage_action: str | None
+    garage_action_status: str | None
+    snapshot_id: int | None
+
+
+class Page[T](BaseModel):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+
+class GarageStatusOut(BaseModel):
+    configured: bool
+    connected: bool
+    state: str
+    position: int | None
+    device_name: str | None
+
+
+class GarageActionOut(BaseModel):
+    status: str
+    detail: str
+
+
+class MqttConfigIn(BaseModel):
+    enabled: bool = False
+    host: str = ""
+    port: int = 1883
+    username: str | None = None
+    password: str | None = None  # write-only; omit to keep existing
+    client_id: str = "frigate-lpr"
+    tls_enabled: bool = False
+    tls_ca_cert: str | None = None
+    tls_insecure: bool = False
+
+
+class MqttConfigOut(BaseModel):
+    enabled: bool
+    host: str
+    port: int
+    username: str | None
+    password_configured: bool
+    client_id: str
+    tls_enabled: bool
+
+
+class CameraIn(BaseModel):
+    name: str
+    min_score: float = 0.0
+
+
+class FrigateConfigIn(BaseModel):
+    recognition_topic: str = "frigate/tracked_object_update"
+    frigate_base_url: str | None = None
+    cameras: list[CameraIn] = Field(default_factory=list)
+    global_min_score: float = 0.0
+
+
+class FrigateConfigOut(FrigateConfigIn):
+    pass
+
+
+class EsphomeConfigIn(BaseModel):
+    host: str = ""
+    port: int = 6053
+    api_key: str | None = None  # write-only; omit to keep existing
+    device_name: str = ""
+    cover_entity_key: int | None = None
+
+
+class EsphomeConfigOut(BaseModel):
+    host: str
+    port: int
+    api_key_configured: bool
+    device_name: str
+    cover_entity_key: int | None
+
+
+class ConnectionTestOut(BaseModel):
+    ok: bool
+    detail: str

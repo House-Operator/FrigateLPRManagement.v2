@@ -1,0 +1,278 @@
+# ---------------------------------------------------------------------------
+# FrigateLPRManagement v2 — Helm values.
+#
+# Defaults deploy the MONOLITH topology: one pod running the full app
+# (web UI/API + MQTT ingest + GarageController + outbox + retention scheduler),
+# replicas 1, Recreate strategy, a ReadWriteOnce snapshot PVC, and bundled
+# PostgreSQL + Redis. This works on any cluster (k3s, kind, cloud) with no
+# ReadWriteMany storage and no external prerequisites.
+#
+# Set `topology: split` ONLY if you need a horizontally scalable web tier; it
+# requires a ReadWriteMany snapshot PVC (NFS/CephFS/Longhorn). See the guard in
+# templates/_guards.tpl which refuses to render split + ReadWriteOnce.
+# ---------------------------------------------------------------------------
+
+# "monolith" (default) | "split"
+topology: monolith
+
+image:
+  repository: ghcr.io/ogizhelev/frigate-lpr
+  # Empty tag => Chart.appVersion. A digest, when set, overrides the tag.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Replicas for the split web tier only. Ingest is always exactly 1 (enforced).
+webReplicas: 2
+
+# --- Application (non-secret) configuration -> rendered into a ConfigMap ----
+# Empty values fall back to the app's own defaults (settings use env_ignore_empty).
+app:
+  # APP_ENV and cookieSecure are pinned on by the templates (prod posture); they
+  # are here for visibility but overriding env away from "prod" is discouraged.
+  env: prod
+  adminEmail: admin@example.com
+  cookieSecure: true
+  sessionMaxAgeSeconds: 86400
+  corsOrigins: []            # list of origins; empty = same-origin only
+  retention:
+    days: 30
+    purgeCron: "15 3 * * *"
+    # Standalone retention CronJob. Default off: a workload with ENABLE_INGEST=true
+    # (the monolith, and the split ingest deployment) already runs the purge via
+    # its in-process scheduler, so a CronJob would double-run it. Enable only if
+    # you run an ingest build with the in-process scheduler disabled.
+    cronJob:
+      enabled: null          # null/false = off; true = create the CronJob
+      schedule: ""           # empty = use retention.purgeCron
+  garage:
+    openPosition: 90
+    stallGraceS: 5
+    maxRecoveryAttempts: 2
+    monitorTimeoutS: 35
+    openConfirmTimeoutS: 15
+    cooldownTtlS: 30
+    cooldownFailMode: closed   # closed (fail-safe) | open
+    reopenOnIdleStall: false
+    deviceCallTimeoutS: 10
+  rateLimit:
+    loginPerMinute: 5
+    garageMinIntervalS: 3
+  # DB/Redis pool sizing (optional; empty => code defaults)
+  pool:
+    dbPoolSize: ""
+    dbMaxOverflow: ""
+    redisMaxConnections: ""
+    redisSocketTimeoutS: ""
+
+# --- WebAuthn / passkeys ----------------------------------------------------
+# rpId MUST equal the served hostname (no scheme/port); origin the full https URL.
+# Left empty, they are derived from httpRoute.hostname so they can never drift.
+webauthn:
+  rpId: ""
+  rpName: "LPR Manager"
+  origin: ""
+
+# --- Secrets ----------------------------------------------------------------
+# PREFER an existingSecret (SealedSecrets / External-Secrets). If create=true
+# the chart renders a Secret from the values below — do NOT commit real secrets
+# to a values file; pass them with --set or a sealed/sops layer.
+#
+# When create=true the rendered Secret holds: SECRET_KEY, ENCRYPTION_KEY,
+# ADMIN_PASSWORD (if set), DATABASE_URL and REDIS_URL (both built from the
+# datastore settings below). The datastore PASSWORDS live under
+# postgresql.auth.password / redis.auth.password (or externalDatabase/
+# externalRedis.password) — a single source each, shared by the bundled
+# subchart and the app's connection URL so they can never disagree.
+#
+# When existingSecret is set, THAT secret must supply every key the app reads:
+# SECRET_KEY, ENCRYPTION_KEY, DATABASE_URL, REDIS_URL (+ ADMIN_PASSWORD if used),
+# and you must also point postgresql.auth.existingSecret / redis.auth.existingSecret
+# at it (or use external datastores).
+secrets:
+  create: true
+  existingSecret: ""           # if set, the chart consumes it and renders none
+  # Generate strong values:
+  #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+  #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+  secretKey: ""                # >= 32 bytes entropy (cookie signing)
+  encryptionKey: ""            # one or more comma-separated Fernet keys
+  adminPassword: ""            # optional; empty => one-time password logged on first boot
+
+# --- Database migrations ----------------------------------------------------
+migrations:
+  # true: a pre-install/pre-upgrade hook Job owns migrations; runtime pods get
+  #       RUN_MIGRATIONS=false. false: pods migrate on start (compose-style).
+  runInHook: true
+  backoffLimit: 3
+
+# --- Snapshot persistence ---------------------------------------------------
+persistence:
+  enabled: true
+  # ReadWriteOnce for monolith. split REQUIRES ReadWriteMany (guarded).
+  accessMode: ReadWriteOnce
+  size: 10Gi
+  storageClass: ""             # empty = cluster default
+  # Keep recognition images on `helm uninstall`.
+  retainOnDelete: true
+  existingClaim: ""            # bring your own PVC
+
+# --- Service ----------------------------------------------------------------
+service:
+  type: ClusterIP
+  port: 8000
+  annotations: {}
+
+# --- HTTPRoute (Gateway API) ------------------------------------------------
+# Routes external traffic to the Service via an EXISTING Gateway (this chart
+# does not create the Gateway — it is shared cluster infrastructure). TLS is
+# terminated at the Gateway listener, so the route carries no TLS secret; the
+# app still assumes https (WebAuthn origin derives from the hostname).
+httpRoute:
+  enabled: true
+  hostname: lpr.ogizhelev.com
+  # The Gateway(s) this route attaches to. name is required; namespace defaults
+  # to the release namespace; sectionName picks a specific listener (e.g. https).
+  parentRefs:
+    - name: ""               # REQUIRED: the Gateway resource name
+      namespace: ""          # optional: Gateway namespace
+      sectionName: ""        # optional: listener name (e.g. "https")
+      # port: 443            # optional: listener port
+  annotations: {}
+  extraHostnames: []         # additional hostnames routed to the service
+
+# --- Pod / container hardening ----------------------------------------------
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  runAsGroup: 1001
+  fsGroup: 1001
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+# Pin the single-writer ingest workload near the ESPHome device if needed.
+ingest:
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  resources: {}
+
+# --- Autoscaling (split web tier ONLY) --------------------------------------
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: ""
+
+# --- NetworkPolicy ----------------------------------------------------------
+# Off by default: the ingest workload needs LAN egress to the ESPHome device
+# and Frigate's MQTT broker, which a naive default-deny would sever.
+networkPolicy:
+  enabled: false
+  # CIDRs the ingest workload must reach on the LAN (use /32 for single hosts).
+  esphomeCIDR: ""
+  mqttCIDR: ""
+  # Extra egress CIDRs (e.g. Frigate HTTP for snapshots).
+  extraEgressCIDRs: []
+
+# --- Prometheus Operator ServiceMonitor -------------------------------------
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+
+# ---------------------------------------------------------------------------
+# Bundled datastores — deployed chart-natively from the OFFICIAL images
+# (postgres / redis), matching docker-compose. No Bitnami subcharts. Disable
+# either to use an external instance via externalDatabase / externalRedis.
+#
+# When bundled, set auth.password here (or auth.existingSecret) — it is the
+# single source for both the datastore container and the app's connection URL.
+# ---------------------------------------------------------------------------
+postgresql:
+  enabled: true
+  image:
+    repository: postgres
+    tag: "16-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    username: lpr
+    database: frigate_lpr
+    password: ""                    # REQUIRED when enabled (unless existingSecret)
+    existingSecret: ""              # optional: secret holding the password
+    existingSecretPasswordKey: POSTGRES_PASSWORD
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+
+redis:
+  enabled: true
+  image:
+    repository: redis
+    tag: "7-alpine"
+    pullPolicy: IfNotPresent
+  auth:
+    enabled: true
+    password: ""                    # REQUIRED when enabled (unless existingSecret)
+    existingSecret: ""              # optional: secret holding the password
+    existingSecretPasswordKey: REDIS_PASSWORD
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# External datastores (used only when the matching bundled datastore is disabled).
+externalDatabase:
+  host: ""
+  port: 5432
+  user: lpr
+  database: frigate_lpr
+  password: ""
+externalRedis:
+  host: ""
+  port: 6379
+  db: 0
+  password: ""

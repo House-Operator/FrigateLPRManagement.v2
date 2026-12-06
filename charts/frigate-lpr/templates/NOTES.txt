@@ -1,0 +1,65 @@
+{{- $host := .Values.httpRoute.hostname -}}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  {{ .Chart.Name }} {{ .Chart.AppVersion }} — topology: {{ .Values.topology }}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{{- if .Values.httpRoute.enabled }}
+
+1. Open the app (routed via your Gateway):
+
+     https://{{ $host }}/
+
+{{- else }}
+
+1. No HTTPRoute is enabled. Port-forward to reach the UI:
+
+     kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "frigate-lpr.fullname" . }} 8000:{{ .Values.service.port }}
+     # then open http://localhost:8000/
+{{- end }}
+
+2. First login:
+
+   The bootstrap admin is {{ .Values.app.adminEmail }}.
+   {{- if and .Values.secrets.create (not .Values.secrets.adminPassword) }}
+   No ADMIN_PASSWORD was set — a one-time password was generated and printed
+   ONCE in the pod logs on first boot. Retrieve it with:
+
+     kubectl --namespace {{ .Release.Namespace }} logs deploy/{{ include "frigate-lpr.fullname" . }}{{ if eq .Values.topology "split" }}-web{{ end }} | grep admin_bootstrap_password_generated
+   {{- else }}
+   Use the ADMIN_PASSWORD you provided. A password change is forced on first login.
+   {{- end }}
+
+3. WebAuthn / passkeys are bound to the hostname:
+
+     rp_id  = {{ include "frigate-lpr.webauthnRpId" . }}
+     origin = {{ include "frigate-lpr.webauthnOrigin" . }}
+
+   These are derived from httpRoute.hostname. If you change the hostname, passkeys
+   registered under the old host will stop working.
+
+{{- if .Values.secrets.create }}
+
+4. ⚠  BACK UP YOUR ENCRYPTION_KEY.
+
+   Stored MQTT/ESPHome credentials are encrypted at rest with ENCRYPTION_KEY
+   (Fernet). If you lose it, those stored secrets are unrecoverable. It lives in
+   the Secret {{ include "frigate-lpr.fullname" . }}. Keep an offline copy.
+{{- end }}
+
+{{- if eq .Values.topology "split" }}
+
+5. Split topology notes:
+   - Web tier replicas: {{ .Values.webReplicas }}{{ if .Values.autoscaling.enabled }} (HPA {{ .Values.autoscaling.minReplicas }}–{{ .Values.autoscaling.maxReplicas }}){{ end }}
+   - Ingest is a single-writer Deployment (1 replica, Recreate) — it owns the door.
+   - The snapshot PVC is {{ .Values.persistence.accessMode }} and MUST be RWX.
+   - The ingest pod needs LAN egress to the ESPHome device and the MQTT broker.
+   {{- if gt (int .Values.webReplicas) 1 }}
+   - ⚠  NiceGUI is a stateful websocket UI. With >1 web replica you MUST enable
+     session affinity on the route/Gateway, or live UI connections break on
+     reconnect. In Gateway API set sessionPersistence on the HTTPRoute rule (or a
+     BackendLBPolicy), per your Gateway implementation. Session STORAGE is
+     already shared via Redis; this is only about pinning the websocket.
+   {{- end }}
+{{- end }}
+
+Health:  GET /health/live (liveness) · GET /health/ready (readiness) · GET /metrics

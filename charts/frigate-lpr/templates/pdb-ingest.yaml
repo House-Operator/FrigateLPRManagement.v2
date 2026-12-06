@@ -1,0 +1,17 @@
+{{- if eq .Values.topology "split" }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}-ingest
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  # The single-writer ingest pod must be evictable on node drain (it cannot be
+  # replaced by a second replica), so allow it to be disrupted.
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "frigate-lpr.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ingest
+{{- end }}

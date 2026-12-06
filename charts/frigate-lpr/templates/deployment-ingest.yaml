@@ -1,0 +1,83 @@
+{{- if eq .Values.topology "split" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}-ingest
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ingest
+spec:
+  # SINGLE-WRITER: owns the one physical door, the outbox, and the retention
+  # scheduler. Exactly one replica, Recreate — never two GarageControllers.
+  # The replica count is intentionally NOT exposed.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "frigate-lpr.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: ingest
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.secrets.create }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "frigate-lpr.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: ingest
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "frigate-lpr.serviceAccountName" . }}
+      {{- include "frigate-lpr.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: ingest
+          image: {{ include "frigate-lpr.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # lpr-ingest is headless (no uvicorn/HTTP) — do NOT attach HTTP probes
+          # or a /metrics scrape; there is no listener.
+          command: ["lpr-ingest"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: ENABLE_INGEST
+              value: "true"
+            - name: RUN_MIGRATIONS
+              value: {{ include "frigate-lpr.runMigrations" . | quote }}
+          envFrom:
+            {{- include "frigate-lpr.envFrom" . | nindent 12 }}
+          livenessProbe:
+            # No HTTP surface: assert the worker process is still PID 1.
+            exec:
+              command: ["sh", "-c", "grep -qa lpr /proc/1/cmdline"]
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            {{- toYaml (default .Values.resources .Values.ingest.resources) | nindent 12 }}
+          volumeMounts:
+            {{- include "frigate-lpr.volumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "frigate-lpr.volumes" . | nindent 8 }}
+      {{- with (default .Values.nodeSelector .Values.ingest.nodeSelector) }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.tolerations .Values.ingest.tolerations) }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (default .Values.affinity .Values.ingest.affinity) }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

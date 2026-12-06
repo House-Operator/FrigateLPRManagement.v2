@@ -1,0 +1,31 @@
+[importlinter]
+root_package = app
+include_external_packages = True
+
+[importlinter:contract:layers]
+name = Hexagonal layering (domain must not import outward)
+type = layers
+layers =
+    interfaces
+    infrastructure
+    domain
+    core
+containers =
+    app
+
+[importlinter:contract:domain-independence]
+name = Domain imports no framework / infrastructure
+type = forbidden
+source_modules =
+    app.domain
+forbidden_modules =
+    app.infrastructure
+    app.interfaces
+    fastapi
+    nicegui
+    sqlalchemy
+    redis
+    aiomqtt
+    aioesphomeapi
+    httpx
+    alembic

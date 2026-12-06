@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# Env / secrets
+.env
+*.local
+
+# Data
+/data/
+snapshots/
+v1_plates.csv
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
+.env.bkp
+
+# Helm subchart tarballs (fetched via `helm dependency build`); keep Chart.lock
+charts/*/charts/

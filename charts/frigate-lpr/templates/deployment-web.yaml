@@ -1,0 +1,106 @@
+{{- if eq .Values.topology "split" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}-web
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.webReplicas }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "frigate-lpr.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.secrets.create }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "frigate-lpr.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "frigate-lpr.serviceAccountName" . }}
+      {{- include "frigate-lpr.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: app
+          image: {{ include "frigate-lpr.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            # Web-only tier: no MQTT/door/outbox/scheduler. Readiness is db+redis
+            # only (see /health/ready gating on enable_ingest).
+            - name: ENABLE_INGEST
+              value: "false"
+            - name: RUN_MIGRATIONS
+              value: {{ include "frigate-lpr.runMigrations" . | quote }}
+            # Multiple web replicas must NOT use NiceGUI's file-backed
+            # app.storage.user (each pod caches it in memory → stale logout /
+            # lost writes across pods). Point NiceGUI at the shared Redis so all
+            # web pods read/write one authoritative, concurrency-safe store.
+            - name: NICEGUI_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "frigate-lpr.secretName" . }}
+                  key: REDIS_URL
+          envFrom:
+            {{- include "frigate-lpr.envFrom" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8000
+          startupProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "frigate-lpr.volumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "frigate-lpr.volumes" . | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -1,0 +1,23 @@
+apiVersion: v2
+name: frigate-lpr
+description: >-
+  FrigateLPRManagement v2 — licence-plate garage-door controller
+  (FastAPI + NiceGUI, PostgreSQL, Redis). Monolith by default; optional
+  split web/ingest topology.
+type: application
+# Chart version — bump on chart changes. appVersion tracks the app image tag.
+version: 0.0.6
+appVersion: "0.0.6"
+home: https://github.com/ogizhelev/FrigateLPRManagement.v2
+sources:
+  - https://github.com/ogizhelev/FrigateLPRManagement.v2
+maintainers:
+  - name: ogizhelev
+keywords:
+  - frigate
+  - lpr
+  - anpr
+  - garage
+  - home-automation
+# Datastores are deployed chart-natively from the official postgres/redis
+# images (no Bitnami subcharts) — see templates/postgresql.yaml, redis.yaml.

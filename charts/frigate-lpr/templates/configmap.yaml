@@ -1,0 +1,51 @@
+{{- include "frigate-lpr.guards" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+data:
+  APP_ENV: {{ .Values.app.env | quote }}
+  ADMIN_EMAIL: {{ .Values.app.adminEmail | quote }}
+  SNAPSHOT_DIR: "/data/snapshots"
+  # NiceGUI server-side per-user storage (app.storage.user). On the data volume
+  # so it survives restarts. The monolith is a single pod, so the file backend is
+  # correct there; the split web tier instead sets NICEGUI_REDIS_URL (see
+  # deployment-web.yaml) because the file backend is not coherent across pods.
+  NICEGUI_STORAGE_PATH: "/data/nicegui"
+  COOKIE_SECURE: {{ .Values.app.cookieSecure | quote }}
+  SESSION_MAX_AGE_SECONDS: {{ .Values.app.sessionMaxAgeSeconds | quote }}
+  CORS_ORIGINS: {{ join "," .Values.app.corsOrigins | quote }}
+  # Retention
+  RETENTION_DAYS: {{ .Values.app.retention.days | quote }}
+  RETENTION_PURGE_CRON: {{ .Values.app.retention.purgeCron | quote }}
+  # Garage tuning
+  GARAGE_OPEN_POSITION: {{ .Values.app.garage.openPosition | quote }}
+  STALL_GRACE_S: {{ .Values.app.garage.stallGraceS | quote }}
+  MAX_RECOVERY_ATTEMPTS: {{ .Values.app.garage.maxRecoveryAttempts | quote }}
+  MONITOR_TIMEOUT_S: {{ .Values.app.garage.monitorTimeoutS | quote }}
+  OPEN_CONFIRM_TIMEOUT_S: {{ .Values.app.garage.openConfirmTimeoutS | quote }}
+  COOLDOWN_TTL_S: {{ .Values.app.garage.cooldownTtlS | quote }}
+  COOLDOWN_FAIL_MODE: {{ .Values.app.garage.cooldownFailMode | quote }}
+  REOPEN_ON_IDLE_STALL: {{ .Values.app.garage.reopenOnIdleStall | quote }}
+  DEVICE_CALL_TIMEOUT_S: {{ .Values.app.garage.deviceCallTimeoutS | quote }}
+  # Rate limiting
+  RATE_LIMIT_LOGIN_PER_MINUTE: {{ .Values.app.rateLimit.loginPerMinute | quote }}
+  RATE_LIMIT_GARAGE_MIN_INTERVAL_S: {{ .Values.app.rateLimit.garageMinIntervalS | quote }}
+  # WebAuthn (derived from httpRoute.hostname unless overridden)
+  WEBAUTHN_RP_ID: {{ include "frigate-lpr.webauthnRpId" . | quote }}
+  WEBAUTHN_RP_NAME: {{ .Values.webauthn.rpName | quote }}
+  WEBAUTHN_ORIGIN: {{ include "frigate-lpr.webauthnOrigin" . | quote }}
+  {{- with .Values.app.pool.dbPoolSize }}
+  DB_POOL_SIZE: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.app.pool.dbMaxOverflow }}
+  DB_MAX_OVERFLOW: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.app.pool.redisMaxConnections }}
+  REDIS_MAX_CONNECTIONS: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.app.pool.redisSocketTimeoutS }}
+  REDIS_SOCKET_TIMEOUT_S: {{ . | quote }}
+  {{- end }}

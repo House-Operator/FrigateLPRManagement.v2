@@ -1,0 +1,47 @@
+# CI fixture: split topology. Requires an RWX snapshot PVC (asserted by the
+# chart guard). External datastores to exercise the non-bundled path.
+topology: split
+webReplicas: 2
+
+persistence:
+  enabled: true
+  accessMode: ReadWriteMany
+  storageClass: nfs-client
+
+secrets:
+  create: true
+  secretKey: "ci-secret-key-ci-secret-key-ci-secret-key-0123456789"
+  encryptionKey: "zH8Q2mWv3nJ7kLpR5tYxB1cD4fG6hA9sE0uI2oP8wX="
+
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+
+externalDatabase:
+  host: pg.db.svc.cluster.local
+  port: 5432
+  user: lpr
+  database: frigate_lpr
+  password: "ext-pg-password"
+externalRedis:
+  host: redis.db.svc.cluster.local
+  port: 6379
+  db: 0
+  password: "ext-redis-password"
+
+httpRoute:
+  enabled: true
+  hostname: lpr.example.com
+  parentRefs:
+    - name: public-gateway
+      namespace: gateway-system
+      sectionName: https
+
+networkPolicy:
+  enabled: true
+  esphomeCIDR: "10.10.4.42/32"
+  mqttCIDR: "10.10.4.15/32"
+
+serviceMonitor:
+  enabled: true

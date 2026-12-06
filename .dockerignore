@@ -1,0 +1,24 @@
+# Keep the build context tiny — multi-stage build copies only what it needs.
+.git
+.github
+.venv
+.mypy_cache
+.ruff_cache
+.pytest_cache
+htmlcov
+.coverage*
+coverage.xml
+**/__pycache__
+*.pyc
+tests
+docs
+*.md
+!README.md
+.env
+.env.*
+!.env.example
+docker-compose*.yml
+mosquitto
+data
+snapshots
+.pre-commit-config.yaml

@@ -1,0 +1,22 @@
+# Dev overlay: publishes Postgres/Redis to the host and adds a local Mosquitto
+# broker, so the backend can run on the host via `make dev` against these.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up postgres redis mosquitto
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+
+  redis:
+    ports:
+      - "6379:6379"
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "1883:1883"
+    restart: unless-stopped
+
+  app:
+    profiles: ["full"]  # in dev, run the app on the host instead

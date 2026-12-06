@@ -1,0 +1,64 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "frigate-lpr.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # HTTP from anywhere (the Gateway / proxy). Tighten with a namespaceSelector
+    # for your Gateway's namespace if desired.
+    - ports:
+        - port: 8000
+          protocol: TCP
+  egress:
+    # DNS
+    - to: []
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # Datastores (bundled or external) — Postgres + Redis.
+    - to: []
+      ports:
+        - port: 5432
+          protocol: TCP
+        - port: 6379
+          protocol: TCP
+    {{- if .Values.networkPolicy.esphomeCIDR }}
+    # ESPHome garage device on the LAN (native API port 6053).
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.esphomeCIDR | quote }}
+      ports:
+        - port: 6053
+          protocol: TCP
+    {{- end }}
+    {{- if .Values.networkPolicy.mqttCIDR }}
+    # Frigate MQTT broker on the LAN.
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.networkPolicy.mqttCIDR | quote }}
+      ports:
+        - port: 1883
+          protocol: TCP
+        - port: 8883
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.extraEgressCIDRs }}
+    # Extra allowed egress (e.g. Frigate HTTP for snapshot fetch).
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+    {{- end }}
+{{- end }}

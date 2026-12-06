@@ -1,0 +1,11 @@
+# Patterns to exclude when packaging the chart.
+.git/
+.gitignore
+*.tmpl
+*.orig
+*.bak
+.vscode/
+.idea/
+ci/
+*.md
+# CI test-value fixtures are not part of the released chart.

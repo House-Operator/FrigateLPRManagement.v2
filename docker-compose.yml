@@ -1,0 +1,59 @@
+# FrigateLPRManagement v2 — production-ish single-host stack.
+# One `app` process (FastAPI + NiceGUI UI + ingest + scheduler) + postgres + redis.
+# DB/Redis ports are NOT published to the host (surface minimization, v1 gap).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lpr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: frigate_lpr
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lpr -d frigate_lpr"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      # Pinned here so prod posture can't be inherited from .env (higher precedence
+      # than env_file): forces the secure-defaults validator on + Secure cookies.
+      APP_ENV: prod
+      COOKIE_SECURE: "true"
+      DATABASE_URL: postgresql+asyncpg://lpr:${POSTGRES_PASSWORD}@postgres:5432/frigate_lpr
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      SNAPSHOT_DIR: /data/snapshots
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - snapshot_data:/data/snapshots
+    ports:
+      - "3001:8000"
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  snapshot_data:

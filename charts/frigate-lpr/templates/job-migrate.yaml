@@ -1,0 +1,88 @@
+{{- if .Values.migrations.runInHook }}
+{{- /* Ensure the ServiceAccount exists before the Job pod is scheduled.
+     Weight -20 < Job weight -5. hook-delete-policy keeps it on success so the
+     main resource sync can reconcile it as a regular non-hook resource. */ -}}
+{{- if .Values.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "frigate-lpr.serviceAccountName" . }}
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
+{{- end }}
+{{- if .Values.secrets.create }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}-migrate
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    # Created before the migrate Job (lower weight) so a pre-install hook has
+    # its env; deleted after success since it is only needed during migration.
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+type: Opaque
+stringData:
+  SECRET_KEY: {{ .Values.secrets.secretKey | quote }}
+  ENCRYPTION_KEY: {{ .Values.secrets.encryptionKey | quote }}
+  DATABASE_URL: {{ include "frigate-lpr.databaseUrl" . | quote }}
+---
+{{- end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}-migrate
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ .Values.migrations.backoffLimit }}
+  template:
+    metadata:
+      labels:
+        {{- include "frigate-lpr.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "frigate-lpr.serviceAccountName" . }}
+      {{- include "frigate-lpr.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "frigate-lpr.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Run the module directly (not entrypoint.sh) so it migrates and exits
+          # rather than also launching a server. The advisory lock makes retries
+          # and accidental concurrency safe.
+          command: ["python", "-m", "app.db_migrate"]
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          env:
+            - name: APP_ENV
+              value: {{ .Values.app.env | quote }}
+          envFrom:
+            - secretRef:
+                name: {{ if .Values.secrets.create }}{{ include "frigate-lpr.fullname" . }}-migrate{{ else }}{{ .Values.secrets.existingSecret }}{{ end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}
