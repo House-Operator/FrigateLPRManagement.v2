@@ -16,7 +16,7 @@
 topology: monolith
 
 image:
-  repository: ghcr.io/ogizhelev/frigate-lpr
+  repository: ghcr.io/house-operator/frigate-lpr
   # Empty tag => Chart.appVersion. A digest, when set, overrides the tag.
   tag: ""
   digest: ""
