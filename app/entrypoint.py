@@ -23,7 +23,8 @@ def main() -> None:
     if not cmd:
         raise SystemExit("[entrypoint] no command provided")
     print(f"[entrypoint] starting: {' '.join(cmd)}", flush=True)
-    os.execvp(cmd[0], cmd)
+    # Replace this process with the trusted container CMD (from the image spec).
+    os.execvp(cmd[0], cmd)  # noqa: S606
 
 
 if __name__ == "__main__":
