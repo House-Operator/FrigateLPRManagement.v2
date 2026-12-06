@@ -1,11 +1,13 @@
 # syntax=docker/dockerfile:1.9
 # ---------------------------------------------------------------------------
-# Multi-stage build. Builder resolves the locked venv; runtime is a slim image
-# with only the venv + app (no uv, no build tools, non-root).
+# Multi-stage build. Builder resolves the locked venv; runtime is Google
+# distroless python3 (debian 13): no shell, no pip/apt, minimal attack surface,
+# non-root. Base images are pinned by digest — Dependabot keeps them fresh.
 # ---------------------------------------------------------------------------
-FROM python:3.13-slim-bookworm AS builder
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS builder
 
-COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
+# uv, pinned by digest.
+COPY --from=ghcr.io/astral-sh/uv:0.11.16@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d /uv /usr/local/bin/uv
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -25,30 +27,40 @@ COPY alembic.ini README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
+# Re-point the venv interpreter at the runtime image's Python
+# (/usr/bin/python3.13 in distroless/python3-debian13) so it stays valid after
+# the copy — both are CPython 3.13 (same cp313 ABI, so wheels stay compatible).
+# Also pre-create the writable snapshot dir (distroless has no shell at runtime).
+RUN set -eux; \
+    ln -sf /usr/bin/python3.13 /app/.venv/bin/python; \
+    ln -sf /usr/bin/python3.13 /app/.venv/bin/python3; \
+    ln -sf /usr/bin/python3.13 /app/.venv/bin/python3.13; \
+    sed -i 's|^home = .*|home = /usr/bin|' /app/.venv/pyvenv.cfg; \
+    mkdir -p /data/snapshots
+
 # ---------------------------------------------------------------------------
-FROM python:3.13-slim-bookworm AS runtime
+FROM gcr.io/distroless/python3-debian13@sha256:60f43344eca65b633376f99f3113aed332f18d2413c86338c0e5c05ae24a852b AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PATH="/app/.venv/bin:$PATH" \
+    PATH="/app/.venv/bin:/usr/bin:$PATH" \
+    HOME=/app \
     APP_ENV=prod
 
-# Non-root runtime user. Pinned UID/GID so a shared snapshot PVC has consistent
-# ownership across the web/ingest/retention pods in the k8s split topology, and
-# so pod securityContext runAsUser/fsGroup can target a known id.
-RUN groupadd --system --gid 1001 app && useradd --system --uid 1001 --gid app --home /app app
-
 WORKDIR /app
-COPY --from=builder --chown=app:app /app /app
-COPY --chown=app:app docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh && mkdir -p /data/snapshots && chown -R app:app /data /app
+# Numeric UID 1001 matches the chart's securityContext runAsUser/fsGroup and
+# keeps shared-PVC ownership consistent across the split web/ingest/retention
+# pods. Distroless has no useradd; a numeric USER needs no /etc/passwd entry.
+COPY --from=builder --chown=1001:1001 /app /app
+COPY --from=builder --chown=1001:1001 /data /data
 
-USER app
+USER 1001:1001
 EXPOSE 8000
 VOLUME ["/data/snapshots"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
     CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live').status==200 else 1)"]
 
-ENTRYPOINT ["entrypoint.sh"]
+# Shell-free entrypoint (distroless has no shell); mirrors the old entrypoint.sh.
+ENTRYPOINT ["python", "-m", "app.entrypoint"]
 CMD ["lpr-web"]
