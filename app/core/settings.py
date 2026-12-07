@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     docs_enabled: bool | None = None
     # Prometheus /metrics requires this bearer token; unset => /metrics is 404 outside dev.
     metrics_token: str | None = None
+    # How many distinct UNREGISTERED plates are kept as metric series (least-recently-seen are
+    # evicted). 0 = do not export unregistered plate text at all.
+    metrics_unregistered_plates_max: int = Field(default=500, ge=0, le=10_000)
 
     # When False, the web process serves UI/API only and spawns no background
     # workers (MQTT ingest, GarageController, outbox, retention scheduler). Used

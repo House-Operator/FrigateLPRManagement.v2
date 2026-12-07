@@ -19,6 +19,7 @@ data:
   CORS_ORIGINS: {{ join "," .Values.app.corsOrigins | quote }}
   REQUIRE_PASSKEY_FOR_PRIVILEGED: {{ .Values.app.auth.requirePasskeyForPrivileged | quote }}
   DOCS_ENABLED: {{ .Values.app.docsEnabled | quote }}
+  METRICS_UNREGISTERED_PLATES_MAX: {{ .Values.app.metrics.unregisteredPlatesMax | int | quote }}
   {{- if eq .Values.secrets.delivery "files" }}
   SECRETS_DIR: {{ .Values.secrets.mountPath | quote }}
   {{- end }}

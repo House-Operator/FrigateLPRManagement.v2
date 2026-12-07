@@ -199,6 +199,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "unregisteredPlatesMax": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          }
         }
       }
     },

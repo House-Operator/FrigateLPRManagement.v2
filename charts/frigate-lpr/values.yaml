@@ -46,6 +46,10 @@ app:
     requirePasskeyForPrivileged: true
   # Interactive API docs (/api/docs). Off in production.
   docsEnabled: false
+  metrics:
+    # Distinct UNREGISTERED plates kept as metric series (least-recently-seen are evicted, so a
+    # busy street cannot blow up Prometheus). 0 = never export unregistered plate text.
+    unregisteredPlatesMax: 500
   # IPs/CIDRs of the Gateway/proxy pods whose X-Forwarded-For is trusted (rendered as
   # FORWARDED_ALLOW_IPS). Needed for login rate limits to see the real client address;
   # leave empty only if the app sees client IPs directly. Do NOT use "*" unless a

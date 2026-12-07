@@ -141,9 +141,9 @@ The same mechanism works outside Kubernetes: set `SECRETS_DIR` to any directory 
 |---|---|---|
 | `lpr_events_ingested_total`, `lpr_events_dropped_total{reason}`, `lpr_events_malformed_total` | | Frigate events accepted / filtered out / unparseable |
 | `lpr_recognitions_total` | `result` = `plate_match`, `label_match`, `unknown` | How each accepted recognition resolved |
-| `lpr_plate_recognitions_total` | `plate`, `via` = `text`/`label` | Recognitions of a **registered** plate |
-| `lpr_label_recognitions_total` | `label` | Same, per label of the matched plate (a plate with 2 labels counts once in each) |
-| `lpr_plate_last_seen_timestamp_seconds` | `plate` | When a registered plate was last recognised |
+| `lpr_plate_recognitions_total` | `plate`, `registered` = `true`/`false`, `via` = `text`/`label`/`none` | Recognitions per plate (registered or not) |
+| `lpr_label_recognitions_total` | `label` | Recognitions per label of the matched registered plate (a plate with 2 labels counts once in each) |
+| `lpr_plate_last_seen_timestamp_seconds` | `plate`, `registered` | When a plate was last recognised |
 | `lpr_door_commands_total` | `source`, `outcome` | Garage commands |
 | `lpr_door_command_seconds` | `source` | Open-command latency (issue → motion confirmed / failed) |
 | `lpr_recovery_reopens_total`, `lpr_dead_letters_total`, `lpr_ingest_queue_depth` | | Door stall recovery, dead-lettered tasks, queue backlog |
@@ -151,9 +151,13 @@ The same mechanism works outside Kubernetes: set `SECRETS_DIR` to any directory 
 | `lpr_http_request_duration_seconds` | `method`, `route` | Request latency histogram |
 | `lpr_http_requests_in_progress` | | In-flight requests |
 
-Privacy / cardinality: the `plate` label only ever carries plates that are **registered** in the
-database (so the series count is bounded by it); unregistered plate text is never exported.
-`/metrics` and `/health/*` requests are not counted. The metrics are per process, so with
+Privacy / cardinality: `plate` carries the normalised plate text (max 16 chars), **including plates
+that are not registered**, so anyone who can scrape `/metrics` can see who drives past — keep the
+metrics token secret. Registered plates are bounded by the database; unregistered plates are kept
+in a capped set (`METRICS_UNREGISTERED_PLATES_MAX`, default 500, chart
+`app.metrics.unregisteredPlatesMax`): beyond the cap the least-recently-seen plate's series are
+dropped (its counter restarts if it returns), so a busy street cannot blow up Prometheus. Set it
+to `0` to stop exporting unregistered plate text. `/metrics` and `/health/*` requests are not counted. The metrics are per process, so with
 `topology: split` the ingest-side metrics are not yet scraped (only the web pods are).
 
 Helm (both opt-in):

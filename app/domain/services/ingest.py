@@ -14,8 +14,7 @@ from app.core.observability import (
     events_ingested,
     get_logger,
     label_recognitions,
-    plate_last_seen,
-    plate_recognitions,
+    plate_metrics,
     recognitions,
 )
 from app.domain.policies.event_filter import event_filter
@@ -66,14 +65,14 @@ class IngestRecognition:
 
     @staticmethod
     def _meter(match: MatchResult) -> None:
-        """Count what was seen. Only REGISTERED plates become label values (bounded by the
-        database); unknown plates are counted without any plate text."""
+        """Count what was seen. Unregistered plate text is exported too, but through a capped
+        set (see ``PlateMetrics``) so a busy street cannot blow up Prometheus."""
         plate = match.plate
         if plate is None:
             recognitions.labels("unknown").inc()
+            plate_metrics.unregistered(match.normalized)
             return
         recognitions.labels(f"{match.via.value}_match").inc()
-        plate_recognitions.labels(plate.normalized_plate_number, match.via.value).inc()
-        plate_last_seen.labels(plate.normalized_plate_number).set_to_current_time()
+        plate_metrics.registered(plate.normalized_plate_number, match.via.value)
         for label in plate.allowed_labels:
             label_recognitions.labels(label).inc()

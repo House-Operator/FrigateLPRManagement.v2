@@ -584,9 +584,9 @@
     },
     {
       "type": "bargauge",
-      "title": "Top plates",
+      "title": "Top registered plates",
       "id": 11,
-      "description": "Registered plates only (unregistered plate text is never exported)",
+      "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -603,7 +603,60 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "topk(10, sum by (plate) (increase(lpr_plate_recognitions_total{namespace=~\"$namespace\"}[$__range])))",
+          "expr": "topk(10, sum by (plate) (increase(lpr_plate_recognitions_total{namespace=~\"$namespace\",registered=\"true\"}[$__range])))",
+          "legendFormat": "{{plate}}",
+          "refId": "A",
+          "editorMode": "code",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "continuous-BlPu"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Top unregistered plates",
+      "id": 12,
+      "description": "Plates not in the database. Capped (METRICS_UNREGISTERED_PLATES_MAX); least-recently-seen plates drop out, so counts can restart",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(10, sum by (plate) (increase(lpr_plate_recognitions_total{namespace=~\"$namespace\",registered=\"false\"}[$__range])))",
           "legendFormat": "{{plate}}",
           "refId": "A",
           "editorMode": "code",
@@ -638,8 +691,8 @@
     {
       "type": "bargauge",
       "title": "Recognitions by label",
-      "id": 12,
-      "description": "One count per label of the matched plate",
+      "id": 13,
+      "description": "One count per label of the matched (registered) plate",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -647,8 +700,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 14
+        "x": 0,
+        "y": 22
       },
       "targets": [
         {
@@ -691,16 +744,16 @@
     {
       "type": "table",
       "title": "Plate last seen",
-      "id": 13,
-      "description": "Time since each registered plate was last recognised (resets when the app restarts)",
+      "id": 14,
+      "description": "Time since each plate was last recognised (resets when the app restarts)",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
-        "x": 0,
+        "w": 12,
+        "x": 12,
         "y": 22
       },
       "targets": [
@@ -709,7 +762,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - max by (plate) (lpr_plate_last_seen_timestamp_seconds{namespace=~\"$namespace\"})",
+          "expr": "time() - max by (plate, registered) (lpr_plate_last_seen_timestamp_seconds{namespace=~\"$namespace\"})",
           "legendFormat": "",
           "refId": "A",
           "editorMode": "code",
@@ -727,6 +780,7 @@
             },
             "renameByName": {
               "plate": "Plate",
+              "registered": "Registered",
               "Value": "Last seen (ago)"
             }
           }
@@ -752,7 +806,7 @@
       "type": "row",
       "title": "Ingest pipeline",
       "collapsed": false,
-      "id": 14,
+      "id": 15,
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -764,7 +818,7 @@
     {
       "type": "timeseries",
       "title": "Events: ingested / dropped / malformed",
-      "id": 15,
+      "id": 16,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -845,7 +899,7 @@
     {
       "type": "timeseries",
       "title": "Ingest queue depth",
-      "id": 16,
+      "id": 17,
       "description": "Sustained growth means processing cannot keep up",
       "datasource": {
         "type": "prometheus",
@@ -907,7 +961,7 @@
       "type": "row",
       "title": "Garage",
       "collapsed": false,
-      "id": 17,
+      "id": 18,
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -919,7 +973,7 @@
     {
       "type": "timeseries",
       "title": "Door commands",
-      "id": 18,
+      "id": 19,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -980,7 +1034,7 @@
     {
       "type": "timeseries",
       "title": "Open-command latency",
-      "id": 19,
+      "id": 20,
       "description": "From issuing the open command until door motion is confirmed (or the attempt fails)",
       "datasource": {
         "type": "prometheus",
@@ -1061,7 +1115,7 @@
     {
       "type": "timeseries",
       "title": "Recovery re-opens & dead letters",
-      "id": 20,
+      "id": 21,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1133,7 +1187,7 @@
       "type": "row",
       "title": "HTTP (API + UI)",
       "collapsed": false,
-      "id": 21,
+      "id": 22,
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -1145,7 +1199,7 @@
     {
       "type": "timeseries",
       "title": "Request rate by status",
-      "id": 22,
+      "id": 23,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1206,7 +1260,7 @@
     {
       "type": "timeseries",
       "title": "Request latency",
-      "id": 23,
+      "id": 24,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1287,7 +1341,7 @@
     {
       "type": "timeseries",
       "title": "p95 latency by route",
-      "id": 24,
+      "id": 25,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1348,7 +1402,7 @@
     {
       "type": "timeseries",
       "title": "5xx by route",
-      "id": 25,
+      "id": 26,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1409,7 +1463,7 @@
     {
       "type": "bargauge",
       "title": "Busiest routes",
-      "id": 26,
+      "id": 27,
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1462,7 +1516,7 @@
     {
       "type": "timeseries",
       "title": "In-flight requests",
-      "id": 27,
+      "id": 28,
       "description": "",
       "datasource": {
         "type": "prometheus",

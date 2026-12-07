@@ -20,7 +20,7 @@ from tests.fakes import (
 )
 
 import app.domain.services.garage_controller as gc_module
-from app.core.observability import REGISTRY
+from app.core.observability import REGISTRY, plate_metrics
 from app.domain.services.garage_controller import GarageController
 from app.domain.services.ingest import IngestRecognition
 from app.domain.services.plate_resolver import PlateResolver
@@ -177,40 +177,114 @@ def _event(plate: str, vehicle: str | None = None, event_id: str = "e1") -> Frig
 async def test_known_plate_counts_plate_label_and_last_seen() -> None:
     ingest = await _ingest([_plate(1, "TESTA11", ("neighbors", "guests"))])
     before = {
-        "plate": _value("lpr_plate_recognitions_total", plate="TESTA11", via="text"),
+        "plate": _value(
+            "lpr_plate_recognitions_total", plate="TESTA11", registered="true", via="text"
+        ),
         "match": _value("lpr_recognitions_total", result="text_match"),
         "n": _value("lpr_label_recognitions_total", label="neighbors"),
         "g": _value("lpr_label_recognitions_total", label="guests"),
     }
     await ingest.handle(_event("TEST-A11"))
     assert (
-        _value("lpr_plate_recognitions_total", plate="TESTA11", via="text") - before["plate"] == 1
+        _value("lpr_plate_recognitions_total", plate="TESTA11", registered="true", via="text")
+        - before["plate"]
+        == 1
     )
     assert _value("lpr_recognitions_total", result="text_match") - before["match"] == 1
     assert _value("lpr_label_recognitions_total", label="neighbors") - before["n"] == 1
     assert _value("lpr_label_recognitions_total", label="guests") - before["g"] == 1
-    assert _value("lpr_plate_last_seen_timestamp_seconds", plate="TESTA11") > 1_700_000_000
+    assert (
+        _value("lpr_plate_last_seen_timestamp_seconds", plate="TESTA11", registered="true")
+        > 1_700_000_000
+    )
 
 
 async def test_label_match_is_counted_as_label_match() -> None:
     ingest = await _ingest([_plate(2, "TESTB22", ("bmwx1",), owner="Bob")])
-    before = _value("lpr_plate_recognitions_total", plate="TESTB22", via="label")
+    before = _value("lpr_plate_recognitions_total", plate="TESTB22", registered="true", via="label")
     await ingest.handle(_event("UNREADABLE9", vehicle="bmwx1", event_id="e2"))
-    assert _value("lpr_plate_recognitions_total", plate="TESTB22", via="label") - before == 1
+    assert (
+        _value("lpr_plate_recognitions_total", plate="TESTB22", registered="true", via="label")
+        - before
+        == 1
+    )
 
 
-async def test_unknown_plate_never_becomes_a_label_value() -> None:
+@pytest.fixture
+def plate_cap():  # type: ignore[no-untyped-def]
+    """Reset the shared unregistered-plate tracker around a test."""
+    plate_metrics.reset()
+    plate_metrics.configure(500)
+    yield plate_metrics
+    plate_metrics.reset()
+    plate_metrics.configure(500)
+
+
+async def test_unregistered_plate_text_is_exported_with_registered_false(plate_cap) -> None:  # type: ignore[no-untyped-def]
     ingest = await _ingest([_plate(3, "TESTC33", ("neighbors",))])
     before = _value("lpr_recognitions_total", result="unknown")
     await ingest.handle(_event("ZZ-999-ZZ", event_id="e3"))
-    assert _value("lpr_recognitions_total", result="unknown") - before == 1
-    leaked = [
-        s
+    await ingest.handle(_event("ZZ-999-ZZ", event_id="e4"))
+    assert _value("lpr_recognitions_total", result="unknown") - before == 2
+    assert (
+        _value("lpr_plate_recognitions_total", plate="ZZ999ZZ", registered="false", via="none") == 2
+    )
+    assert _value("lpr_plate_last_seen_timestamp_seconds", plate="ZZ999ZZ", registered="false") > 0
+    # unregistered plates carry no labels
+    assert not any(
+        s.labels.get("label") for m in REGISTRY.collect() for s in m.samples if "ZZ999ZZ" in str(s)
+    )
+
+
+def _series_plates(registered: str) -> set[str]:
+    return {
+        s.labels["plate"]
         for m in REGISTRY.collect()
         for s in m.samples
-        if "ZZ999ZZ" in "".join(s.labels.values()) or "ZZ-999-ZZ" in "".join(s.labels.values())
-    ]
-    assert leaked == []  # unregistered plate text must not appear in any metric
+        if s.name == "lpr_plate_recognitions_total" and s.labels.get("registered") == registered
+    }
+
+
+def test_unregistered_series_are_capped_and_least_recently_seen_is_evicted(plate_cap) -> None:  # type: ignore[no-untyped-def]
+    plate_cap.configure(3)
+    for plate in ("AAA1", "BBB2", "CCC3"):
+        plate_cap.unregistered(plate)
+    plate_cap.unregistered("AAA1")  # AAA1 is now the most recent; BBB2 the oldest
+    plate_cap.unregistered("DDD4")  # over the cap -> evict BBB2
+    assert _series_plates("false") == {"AAA1", "CCC3", "DDD4"}
+    assert _value("lpr_plate_last_seen_timestamp_seconds", plate="BBB2", registered="false") == 0
+    for i in range(50):  # a busy street never grows beyond the cap
+        plate_cap.unregistered(f"CAR{i}")
+    assert len(_series_plates("false")) == 3
+
+
+def test_cap_of_zero_exports_no_unregistered_plate_text(plate_cap) -> None:  # type: ignore[no-untyped-def]
+    plate_cap.configure(0)
+    plate_cap.unregistered("NOPE1")
+    assert "NOPE1" not in _series_plates("false")
+
+
+def test_lowering_the_cap_trims_existing_series(plate_cap) -> None:  # type: ignore[no-untyped-def]
+    for plate in ("P1", "P2", "P3", "P4"):
+        plate_cap.unregistered(plate)
+    plate_cap.configure(2)
+    assert _series_plates("false") == {"P3", "P4"}
+
+
+def test_a_plate_that_becomes_registered_retires_its_unregistered_series(plate_cap) -> None:  # type: ignore[no-untyped-def]
+    plate_cap.unregistered("NEWCAR1")
+    assert "NEWCAR1" in _series_plates("false")
+    plate_cap.registered("NEWCAR1", "text")
+    assert "NEWCAR1" not in _series_plates("false")
+    assert "NEWCAR1" in _series_plates("true")
+
+
+def test_overlong_or_empty_plate_values_cannot_make_huge_label_values(plate_cap) -> None:  # type: ignore[no-untyped-def]
+    plate_cap.unregistered("X" * 500)
+    plate_cap.unregistered("")
+    assert "X" * 16 in _series_plates("false")
+    assert "(empty)" in _series_plates("false")
+    assert max(len(p) for p in _series_plates("false")) <= 16
 
 
 # -- door command latency -----------------------------------------------------------------
