@@ -19,6 +19,7 @@ from app.container import Container
 from app.core.observability import configure_logging, get_logger
 from app.core.security import derive_key
 from app.core.settings import Settings, get_settings
+from app.interfaces.api.metrics_middleware import HttpMetricsMiddleware
 from app.interfaces.api.middleware import SecurityHeadersMiddleware, install_exception_handlers
 from app.interfaces.api.router import api_router
 from app.interfaces.ui.pages import register_pages
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     install_exception_handlers(app)
+    app.add_middleware(HttpMetricsMiddleware)  # outermost: sees every response, incl. errors
     app.include_router(api_router)
     app.include_router(ui_session_router)
 

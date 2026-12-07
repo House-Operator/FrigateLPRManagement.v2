@@ -199,6 +199,16 @@
           "items": {
             "type": "string"
           }
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "unregisteredPlatesMax": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          }
         }
       }
     },
@@ -244,6 +254,107 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "grafanaDashboard": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "sidecarLabel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sidecarLabelValue": {
+          "type": "string"
+        },
+        "labels": {
+          "type": "object"
+        },
+        "annotations": {
+          "type": "object"
+        }
+      }
+    },
+    "prometheusRule": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "object"
+        },
+        "additionalRuleLabels": {
+          "type": "object"
+        },
+        "doorFailures": {
+          "type": "object",
+          "properties": {
+            "threshold": {
+              "type": "number",
+              "minimum": 1
+            }
+          }
+        },
+        "recoveryReopens": {
+          "type": "object",
+          "properties": {
+            "threshold": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "queueBacklog": {
+          "type": "object",
+          "properties": {
+            "threshold": {
+              "type": "number",
+              "minimum": 1
+            }
+          }
+        },
+        "malformedEvents": {
+          "type": "object",
+          "properties": {
+            "threshold": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        },
+        "noEvents": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "window": {
+              "type": "string"
+            }
+          }
+        },
+        "httpErrors": {
+          "type": "object",
+          "properties": {
+            "ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "httpLatency": {
+          "type": "object",
+          "properties": {
+            "p95Seconds": {
+              "type": "number",
+              "minimum": 0
+            }
           }
         }
       }

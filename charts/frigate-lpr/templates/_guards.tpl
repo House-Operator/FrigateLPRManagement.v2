@@ -76,6 +76,11 @@ Each `fail` aborts `helm template`/`install` with an actionable message.
 {{- end -}}
 {{- end -}}
 
+{{- /* 7b. a source checkout carries a placeholder appVersion: no image to default to */ -}}
+{{- if and (eq .Chart.AppVersion "0.0.0-dev") (not .Values.image.tag) (not .Values.image.digest) -}}
+{{- fail "frigate-lpr: this chart is an unreleased checkout (version 0.0.0-dev) — set image.tag (or image.digest), or install a released chart from oci://ghcr.io/house-operator/charts." -}}
+{{- end -}}
+
 {{- /* 8. an enabled HTTPRoute needs a hostname (also the WebAuthn rp_id) */ -}}
 {{- if and .Values.httpRoute.enabled (not .Values.httpRoute.hostname) -}}
 {{- fail "frigate-lpr: httpRoute.hostname is required when httpRoute.enabled (the public hostname; it is also the WebAuthn rp_id)." -}}

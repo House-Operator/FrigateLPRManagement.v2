@@ -1,0 +1,119 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $r := .Values.prometheusRule }}
+{{- $ns := .Release.Namespace }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+    {{- with $r.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: {{ include "frigate-lpr.fullname" . }}.rules
+      rules:
+        - alert: FrigateLprMetricsMissing
+          expr: absent(lpr_events_ingested_total{namespace="{{ $ns }}"})
+          for: 10m
+          labels:
+            severity: critical
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Frigate LPR metrics are missing
+            description: Prometheus has no lpr_* series for namespace {{ $ns }}. The app is down, /metrics is unreachable, or the metrics token in the Secret does not match.
+        - alert: FrigateLprDeadLetters
+          expr: sum(increase(lpr_dead_letters_total{namespace="{{ $ns }}"}[15m])) > 0
+          labels:
+            severity: warning
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Tasks are being dead-lettered
+            description: Garage commands exhausted their retries in the last 15 minutes. Check the outbox processor logs.
+        - alert: FrigateLprDoorCommandFailures
+          expr: sum(increase(lpr_door_commands_total{namespace="{{ $ns }}",outcome=~"failed|error"}[15m])) >= {{ $r.doorFailures.threshold }}
+          for: {{ $r.doorFailures.for }}
+          labels:
+            severity: warning
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Garage open commands are failing
+            description: Several open commands failed in 15 minutes. Check the ESPHome device connection.
+        - alert: FrigateLprDoorRecoveryReopens
+          expr: sum(increase(lpr_recovery_reopens_total{namespace="{{ $ns }}"}[1h])) > {{ $r.recoveryReopens.threshold }}
+          labels:
+            severity: info
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: The garage door keeps stalling
+            description: The stall-recovery logic re-issued open commands more often than expected in the last hour.
+        - alert: FrigateLprIngestQueueBacklog
+          expr: max(lpr_ingest_queue_depth{namespace="{{ $ns }}"}) > {{ $r.queueBacklog.threshold }}
+          for: {{ $r.queueBacklog.for }}
+          labels:
+            severity: warning
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: The ingest queue is backing up
+            description: Events are arriving faster than they are processed.
+        - alert: FrigateLprMalformedEvents
+          expr: sum(increase(lpr_events_malformed_total{namespace="{{ $ns }}"}[15m])) > {{ $r.malformedEvents.threshold }}
+          labels:
+            severity: info
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Many malformed Frigate events
+            description: Frigate is publishing LPR messages the app cannot parse (check the Frigate version / MQTT topic).
+        {{- if $r.noEvents.enabled }}
+        - alert: FrigateLprNoEvents
+          expr: sum(increase(lpr_events_ingested_total{namespace="{{ $ns }}"}[{{ $r.noEvents.window }}])) == 0
+          for: 15m
+          labels:
+            severity: info
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: No Frigate events received
+            description: No recognitions were ingested for {{ $r.noEvents.window }}. Quiet streets are normal; otherwise check MQTT and Frigate.
+        {{- end }}
+        - alert: FrigateLprHighHttpErrorRate
+          expr: |
+            sum(rate(lpr_http_requests_total{namespace="{{ $ns }}",status=~"5.."}[10m]))
+              / clamp_min(sum(rate(lpr_http_requests_total{namespace="{{ $ns }}"}[10m])), 1e-9)
+              > {{ $r.httpErrors.ratio }}
+            and sum(rate(lpr_http_requests_total{namespace="{{ $ns }}"}[10m])) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: High HTTP 5xx rate
+            description: More than {{ mulf $r.httpErrors.ratio 100 }}% of requests are failing with a server error.
+        - alert: FrigateLprSlowHttpRequests
+          expr: histogram_quantile(0.95, sum by (le) (rate(lpr_http_request_duration_seconds_bucket{namespace="{{ $ns }}"}[10m]))) > {{ $r.httpLatency.p95Seconds }}
+          for: {{ $r.httpLatency.for }}
+          labels:
+            severity: warning
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: HTTP p95 latency is high
+            description: The 95th percentile request latency has exceeded {{ $r.httpLatency.p95Seconds }}s.
+{{- end }}

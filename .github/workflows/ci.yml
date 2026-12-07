@@ -166,6 +166,18 @@ jobs:
           if grep -nE 'secretRef:|secretKeyRef:' sealed.yaml; then
             echo "::error::secrets injected as env in files mode"; exit 1
           fi
+      - name: Released-chart stamping (no image.tag needed once stamped)
+        run: |
+          set -euo pipefail
+          # A source checkout is 0.0.0-dev and must refuse to guess an image tag...
+          if helm template t "$CHART" --values "$CHART/ci/monolith-values.yaml" \
+               --set image.tag= >/dev/null 2>&1; then
+            echo "::error::unstamped chart rendered without an image tag"; exit 1
+          fi
+          # ...while the release-style stamped package defaults the tag to its version.
+          helm package "$CHART" --version 9.9.9 --app-version 9.9.9 --destination dist
+          helm template t dist/frigate-lpr-9.9.9.tgz --values "$CHART/ci/monolith-values.yaml" \
+            --set image.tag= | grep -q 'frigate-lpr:9.9.9'
       - name: Guard must reject split + ReadWriteOnce
         run: |
           if helm template t "$CHART" --values "$CHART/ci/split-values.yaml" \

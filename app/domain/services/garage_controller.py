@@ -14,10 +14,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from datetime import datetime
 from typing import Protocol
 
-from app.core.observability import door_commands, get_logger, recovery_reopens
+from app.core.observability import (
+    command_latency,
+    door_commands,
+    get_logger,
+    recovery_reopens,
+)
 from app.domain.models.config import EsphomeConfig
 from app.domain.policies import recovery
 from app.domain.policies.door import is_fully_open
@@ -105,7 +111,10 @@ class GarageController:
             return GarageResult(GarageActionStatus.COOLDOWN, "within cooldown window")
 
         async with self._lock:
+            started = time.perf_counter()
             result = await self._issue_open(source)
+            if result.status is not GarageActionStatus.NOT_CONFIGURED:
+                command_latency.labels(source.value).observe(time.perf_counter() - started)
             if result.status in (GarageActionStatus.SUCCESS, GarageActionStatus.IN_PROGRESS):
                 self._start_monitor(
                     source=source,

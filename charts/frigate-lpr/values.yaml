@@ -17,7 +17,8 @@ topology: monolith
 
 image:
   repository: ghcr.io/house-operator/frigate-lpr
-  # Empty tag => Chart.appVersion. A digest, when set, overrides the tag.
+  # Empty tag => Chart.appVersion (stamped by the release; a source checkout must set a tag).
+  # A digest, when set, overrides the tag.
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
@@ -46,6 +47,10 @@ app:
     requirePasskeyForPrivileged: true
   # Interactive API docs (/api/docs). Off in production.
   docsEnabled: false
+  metrics:
+    # Distinct UNREGISTERED plates kept as metric series (least-recently-seen are evicted, so a
+    # busy street cannot blow up Prometheus). 0 = never export unregistered plate text.
+    unregisteredPlatesMax: 500
   # IPs/CIDRs of the Gateway/proxy pods whose X-Forwarded-For is trusted (rendered as
   # FORWARDED_ALLOW_IPS). Needed for login rate limits to see the real client address;
   # leave empty only if the app sees client IPs directly. Do NOT use "*" unless a
@@ -246,6 +251,33 @@ networkPolicy:
   frigatePorts: [80, 443, 5000, 8971]
   # Only used when postgresql/redis are EXTERNAL (bundled ones are matched by pod label).
   externalDatastoreCIDRs: []
+
+# --- Grafana dashboard (opt-in) ----------------------------------------------------------
+# Renders a ConfigMap with the dashboard JSON; the Grafana dashboard sidecar imports any
+# ConfigMap carrying `sidecarLabel: sidecarLabelValue` (kube-prometheus-stack default).
+grafanaDashboard:
+  enabled: false
+  sidecarLabel: grafana_dashboard
+  sidecarLabelValue: "1"
+  labels: {}
+  annotations: {}               # e.g. {grafana_folder: "Home"} for the sidecar's folder annotation
+
+# --- PrometheusRule alerts (opt-in; needs the Prometheus Operator CRDs) --------------------
+# Requires the app's metrics to be scraped (serviceMonitor.enabled). Thresholds are starting
+# points — tune them to your traffic.
+prometheusRule:
+  enabled: false
+  labels: {}                    # e.g. {release: kube-prometheus-stack} so the operator selects it
+  additionalRuleLabels: {}      # added to every alert, e.g. {team: home}
+  doorFailures: {threshold: 3, for: 0m}     # failed/error open commands within 15m
+  recoveryReopens: {threshold: 3}           # stall-recovery re-opens within 1h
+  queueBacklog: {threshold: 50, for: 10m}   # ingest queue depth
+  malformedEvents: {threshold: 10}          # malformed events within 15m
+  noEvents:
+    enabled: false              # quiet streets are normal, so off by default
+    window: 24h
+  httpErrors: {ratio: 0.05}                 # 5xx share of requests
+  httpLatency: {p95Seconds: 2, for: 15m}
 
 # --- Prometheus Operator ServiceMonitor -------------------------------------
 serviceMonitor:

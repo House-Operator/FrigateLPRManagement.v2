@@ -9,12 +9,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from app.core.observability import events_dropped, events_ingested, get_logger
+from app.core.observability import (
+    events_dropped,
+    events_ingested,
+    get_logger,
+    label_recognitions,
+    plate_metrics,
+    recognitions,
+)
 from app.domain.policies.event_filter import event_filter
 from app.domain.policies.normalize import normalize_plate
 from app.domain.services.plate_resolver import PlateResolver
 from app.domain.services.recognition_recorder import RecognitionRecorder
 from app.domain.values.frigate import FrigateEvent
+from app.domain.values.match import MatchResult
 from app.domain.values.tuning import EventFilterPolicy
 
 _log = get_logger("ingest")
@@ -42,6 +50,7 @@ class IngestRecognition:
         events_ingested.inc()
         normalized = normalize_plate(event.plate)
         match = await self._resolver.resolve(normalized, event.vehicle_name)
+        self._meter(match)
         recognition_id = await self._recorder.record_intent(event, match)
         await self._recorder.capture_snapshot(recognition_id, event.camera, event.event_id)
 
@@ -53,3 +62,17 @@ class IngestRecognition:
             monitored=match.is_monitored,
             via=match.via.value,
         )
+
+    @staticmethod
+    def _meter(match: MatchResult) -> None:
+        """Count what was seen. Unregistered plate text is exported too, but through a capped
+        set (see ``PlateMetrics``) so a busy street cannot blow up Prometheus."""
+        plate = match.plate
+        if plate is None:
+            recognitions.labels("unknown").inc()
+            plate_metrics.unregistered(match.normalized)
+            return
+        recognitions.labels(f"{match.via.value}_match").inc()
+        plate_metrics.registered(plate.normalized_plate_number, match.via.value)
+        for label in plate.allowed_labels:
+            label_recognitions.labels(label).inc()

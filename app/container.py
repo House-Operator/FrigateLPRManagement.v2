@@ -17,7 +17,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from app.core.encryption import FernetSecretBox
-from app.core.observability import get_logger
+from app.core.observability import get_logger, plate_metrics
 from app.core.settings import Settings
 from app.domain.models.config import EsphomeConfig, FrigateConfig, MqttConfig
 from app.domain.services.auth import AuthService
@@ -93,6 +93,8 @@ class Container:
         self.rate_limiter = RedisRateLimiter(self.redis)
         self.storage = FilesystemSnapshotStorage(settings.snapshot_dir)
         self.snapshot_cache = MqttSnapshotCache(self.clock)
+
+        plate_metrics.configure(settings.metrics_unregistered_plates_max)
 
         self.tuning = GarageTuning(
             open_position=settings.garage_open_position,

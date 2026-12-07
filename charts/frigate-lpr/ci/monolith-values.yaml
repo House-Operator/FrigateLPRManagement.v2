@@ -24,3 +24,6 @@ httpRoute:
     - name: public-gateway
       namespace: gateway-system
       sectionName: https
+
+image:
+  tag: "0.0.0-ci"
