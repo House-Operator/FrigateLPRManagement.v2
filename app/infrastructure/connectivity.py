@@ -91,8 +91,15 @@ async def test_esphome(cfg: EsphomeConfig, *, timeout_s: float = 8.0) -> Connect
             await client.disconnect()
 
 
-async def test_frigate(cfg: FrigateConfig, *, timeout_s: float = 5.0) -> ConnectionTestResult:
-    """Probe the Frigate HTTP API (``/api/version``)."""
+async def test_frigate(
+    cfg: FrigateConfig, *, timeout_s: float = 5.0, check_config_access: bool = False
+) -> ConnectionTestResult:
+    """Probe the Frigate HTTP API (``/api/version``).
+
+    With ``check_config_access`` also verify ``/api/config/raw`` is readable — the
+    plate sync reads/writes ``lpr.known_plates`` through it, so a Frigate that is
+    reachable but refuses the config API (e.g. auth-protected port) must fail.
+    """
     base = (cfg.frigate_base_url or "").rstrip("/")
     if not base:
         return ConnectionTestResult(False, "No Frigate base URL configured.")
@@ -100,6 +107,16 @@ async def test_frigate(cfg: FrigateConfig, *, timeout_s: float = 5.0) -> Connect
         async with httpx.AsyncClient(timeout=timeout_s) as client:
             resp = await client.get(f"{base}/api/version")
             resp.raise_for_status()
+            if check_config_access:
+                try:
+                    (await client.get(f"{base}/api/config/raw")).raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    code = exc.response.status_code
+                    return ConnectionTestResult(
+                        False,
+                        f"Frigate is reachable but its config API is not accessible "
+                        f"(HTTP {code}); plate sync needs /api/config/raw.",
+                    )
         # Cap the echoed body: the base URL is operator-supplied, so this is a
         # reachability check, not a tool for dumping arbitrary response bodies.
         version = resp.text.strip()[:64]

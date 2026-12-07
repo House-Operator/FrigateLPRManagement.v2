@@ -19,6 +19,10 @@ coverage.xml
 /data/
 snapshots/
 v1_plates.csv
+# Plate exports/imports hold real owner data — never commit them
+/plates*.json
+*_plates.json
+*_plates.csv
 # OS / editor
 .DS_Store
 *.swp

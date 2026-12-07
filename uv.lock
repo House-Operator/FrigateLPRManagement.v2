@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.13.*"
 resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'darwin'",
@@ -14,15 +14,15 @@ resolution-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'darwin'",
 ]
 dependencies = [
-    { name = "aiohappyeyeballs" },
-    { name = "async-interrupt" },
-    { name = "chacha20poly1305-reuseable" },
-    { name = "cryptography" },
-    { name = "noiseprotocol" },
-    { name = "protobuf" },
-    { name = "tzdata" },
-    { name = "tzlocal" },
-    { name = "zeroconf" },
+    { name = "aiohappyeyeballs", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "async-interrupt", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "chacha20poly1305-reuseable", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "cryptography", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "noiseprotocol", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "protobuf", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "tzdata", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "tzlocal", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
+    { name = "zeroconf", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9a/a5/83619d21e0e9850251dafb8731b6c15b6fd4615d9a50fd3979d36f0e3932/aioesphomeapi-45.6.2.tar.gz", hash = "sha256:d09d89101d46cddb6ed07e4f038fc85d2e20038f041c098141c4f8f051c1567d", size = 227981, upload-time = "2026-07-17T22:22:47.954Z" }
 wheels = [
@@ -37,16 +37,16 @@ resolution-markers = [
     "platform_machine != 'x86_64' or sys_platform != 'darwin'",
 ]
 dependencies = [
-    { name = "aiohappyeyeballs" },
-    { name = "async-interrupt" },
-    { name = "backports-zstd" },
-    { name = "chacha20poly1305-reuseable" },
-    { name = "cryptography" },
-    { name = "noiseprotocol" },
-    { name = "protobuf" },
-    { name = "tzdata" },
-    { name = "tzlocal" },
-    { name = "zeroconf" },
+    { name = "aiohappyeyeballs", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "async-interrupt", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "backports-zstd", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "chacha20poly1305-reuseable", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "cryptography", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "noiseprotocol", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "protobuf", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "tzdata", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "tzlocal", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
+    { name = "zeroconf", marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/2b/25/ac9f7dba7c4fd379181e386064c6d198424e259a6cf0acdb7ca8b0205f22/aioesphomeapi-46.33.0.tar.gz", hash = "sha256:982cd165162daf825e40bef86714d799b59f23ff31ad08f3a81af601b9a32e50", size = 291201, upload-time = "2026-11-29T16:19:01.197Z" }
 wheels = [
@@ -651,6 +651,7 @@ dependencies = [
     { name = "pyjwt" },
     { name = "python-multipart" },
     { name = "redis" },
+    { name = "ruamel-yaml" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "structlog" },
     { name = "uvicorn", extra = ["standard"] },
@@ -690,6 +691,7 @@ requires-dist = [
     { name = "pyjwt", specifier = ">=2.10" },
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "redis", specifier = ">=5.2" },
+    { name = "ruamel-yaml", specifier = ">=0.18" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.36" },
     { name = "structlog", specifier = ">=24.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
@@ -1572,6 +1574,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/c0/8f/0722ca900cc807c13a6a0c696dacf35430f72e0ec571c4275d2371fca3e9/rich-15.0.0.tar.gz", hash = "sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36", size = 230680, upload-time = "2026-04-12T08:24:00.75Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/82/3b/64d4899d73f91ba49a8c18a8ff3f0ea8f1c1d75481760df8c68ef5235bf5/rich-15.0.0-py3-none-any.whl", hash = "sha256:33bd4ef74232fb73fe9279a257718407f169c09b78a87ad3d296f548e27de0bb", size = 310654, upload-time = "2026-04-12T08:24:02.83Z" },
+]
+
+[[package]]
+name = "ruamel-yaml"
+version = "0.19.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/3b/ebda527b56beb90cb7652cb1c7e4f91f48649fbcd8d2eb2fb6e77cd3329b/ruamel_yaml-0.19.1.tar.gz", hash = "sha256:53eb66cd27849eff968ebf8f0bf61f46cdac2da1d1f3576dd4ccee9b25c31993", size = 142709, upload-time = "2026-01-02T16:50:31.84Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b8/0c/51f6841f1d84f404f92463fc2b1ba0da357ca1e3db6b7fbda26956c3b82a/ruamel_yaml-0.19.1-py3-none-any.whl", hash = "sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93", size = 118102, upload-time = "2026-01-02T16:50:29.201Z" },
 ]
 
 [[package]]

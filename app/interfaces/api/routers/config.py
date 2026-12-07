@@ -111,17 +111,15 @@ async def put_frigate(
     user: RequireAdmin,
     container: Annotated[Container, Depends(get_container)],
 ) -> FrigateConfigOut:
+    new_config = FrigateConfig(
+        recognition_topic=body.recognition_topic,
+        frigate_base_url=body.frigate_base_url,
+        cameras=tuple(CameraFilter(name=cam.name, min_score=cam.min_score) for cam in body.cameras),
+        global_min_score=body.global_min_score,
+    )
+    await container.validate_frigate_config(new_config)  # raises ConfigError -> 400, not saved
     async with container.uow_factory() as uow:
-        await uow.config.set_frigate(
-            FrigateConfig(
-                recognition_topic=body.recognition_topic,
-                frigate_base_url=body.frigate_base_url,
-                cameras=tuple(
-                    CameraFilter(name=cam.name, min_score=cam.min_score) for cam in body.cameras
-                ),
-                global_min_score=body.global_min_score,
-            )
-        )
+        await uow.config.set_frigate(new_config)
     await container.reload_frigate()
     return await get_frigate(user, container)
 

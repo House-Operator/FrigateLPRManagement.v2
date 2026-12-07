@@ -41,6 +41,9 @@ class PlateRepoPort(Protocol):
         """Every enabled plate — used to rebuild the cache label index."""
         ...
 
+    async def all(self) -> list[Plate]:
+        """Every plate (enabled or not), ordered by id — used by export/sync."""
+
 
 class RecognitionRepoPort(Protocol):
     async def create(self, data: NewRecognition) -> PlateRecognition: ...

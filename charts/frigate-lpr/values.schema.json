@@ -72,6 +72,13 @@
       "properties": {
         "env": { "type": "string", "enum": ["dev", "prod"] },
         "cookieSecure": { "type": "boolean" },
+        "frigate": {
+          "type": "object",
+          "properties": {
+            "syncOnStartup": { "type": "boolean" },
+            "configSaveOption": { "type": "string", "enum": ["saveonly", "restart"] }
+          }
+        },
         "garage": {
           "type": "object",
           "properties": {

@@ -21,6 +21,7 @@ from app.core.observability import get_logger
 from app.core.settings import Settings
 from app.domain.models.config import EsphomeConfig, FrigateConfig, MqttConfig
 from app.domain.services.auth import AuthService
+from app.domain.services.frigate_sync_service import FrigateSyncService
 from app.domain.services.garage_controller import GarageController
 from app.domain.services.ingest import IngestRecognition
 from app.domain.services.outbox_processor import OutboxProcessor
@@ -28,10 +29,13 @@ from app.domain.services.outcome import RecognitionOutcomeSink
 from app.domain.services.passkey_service import PasskeyService
 from app.domain.services.plate_resolver import PlateResolver
 from app.domain.services.plate_service import PlateService
+from app.domain.services.plate_transfer_service import PlateTransferService
 from app.domain.services.recognition_recorder import RecognitionRecorder
 from app.domain.services.recognition_service import RecognitionService
 from app.domain.services.retention import RetentionService
 from app.domain.services.user_service import UserService
+from app.domain.values.plate_transfer import SyncStatus
+from app.domain.values.results import ConfigError
 from app.domain.values.tuning import EventFilterPolicy, GarageTuning
 from app.infrastructure.clock import SystemClock
 from app.infrastructure.connectivity import (
@@ -43,6 +47,7 @@ from app.infrastructure.connectivity import (
 from app.infrastructure.db.engine import build_engine, build_session_factory
 from app.infrastructure.db.uow import SqlAlchemyUnitOfWorkFactory
 from app.infrastructure.esphome.cover import EsphomeCover
+from app.infrastructure.frigate.known_plates import FrigateKnownPlatesClient
 from app.infrastructure.frigate.snapshot import FrigateSnapshotProvider, MqttSnapshotCache
 from app.infrastructure.mqtt.ingest import MqttIngest
 from app.infrastructure.redis.cache import RedisPlateCache
@@ -129,6 +134,18 @@ class Container:
         )
         self.auth = AuthService(uow_factory=self.uow_factory)
         self.plates = PlateService(uow_factory=self.uow_factory, cache=self.cache)
+        self.plate_transfer = PlateTransferService(
+            uow_factory=self.uow_factory, plates=self.plates, clock=self.clock
+        )
+        self.frigate_known_plates = FrigateKnownPlatesClient(
+            base_url_source=lambda: self._config.frigate.frigate_base_url,
+            save_option=settings.frigate_config_save_option,
+        )
+        self.frigate_sync = FrigateSyncService(
+            uow_factory=self.uow_factory,
+            transfer=self.plate_transfer,
+            frigate=self.frigate_known_plates,
+        )
         self.users = UserService(uow_factory=self.uow_factory)
         self.recognitions = RecognitionService(uow_factory=self.uow_factory, storage=self.storage)
         self.retention = RetentionService(
@@ -201,6 +218,8 @@ class Container:
             await self.cover.connect()
             self._spawn(self.mqtt_ingest.run(self._stop), "mqtt-ingest")
             self._spawn(self.outbox_processor.run(self._stop), "outbox-processor")
+            if self.settings.frigate_sync_on_startup:
+                self._spawn(self._startup_frigate_sync(), "frigate-plate-sync")
             self._start_scheduler()
         _log.info("container_started", enable_ingest=self._enable_ingest)
 
@@ -236,6 +255,26 @@ class Container:
             await self.retention.purge()
         except Exception as exc:
             _log.error("retention_job_failed", exc_info=exc)
+
+    async def _startup_frigate_sync(self) -> None:
+        """Two-way plate sync at boot. Best-effort: Frigate may still be starting, so
+        retry with backoff — but never block or fail the app if it stays unreachable."""
+        for delay in (0, 5, 15, 45, 120):
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=delay)
+                return  # shutting down
+            except TimeoutError:
+                pass
+            try:
+                report = await self.frigate_sync.sync()
+            except Exception as exc:  # never let sync take the app down
+                _log.error("frigate_startup_sync_crashed", exc_info=exc)
+                return
+            if report.status is not SyncStatus.FAILED:
+                _log.info("frigate_startup_sync", status=report.status, summary=report.summary())
+                return
+            _log.warning("frigate_startup_sync_retry", detail=report.detail)
+        _log.error("frigate_startup_sync_gave_up")
 
     async def _bootstrap_admin(self) -> None:
         result = await self.auth.bootstrap_admin(
@@ -326,7 +365,23 @@ class Container:
         return await test_esphome(config)
 
     async def test_frigate_connection(self, config: FrigateConfig) -> ConnectionTestResult:
-        return await test_frigate(config)
+        return await test_frigate(config, check_config_access=True)
+
+    async def validate_frigate_config(self, config: FrigateConfig) -> None:
+        """Gate for saving Frigate settings: a configured URL must really work.
+
+        An empty URL is allowed (Frigate integration/sync simply stays off); a
+        non-empty one must be http(s) and pass the live connection + config-API
+        check, otherwise the save is rejected with ``ConfigError``.
+        """
+        url = config.frigate_base_url
+        if not url:
+            return
+        if not url.lower().startswith(("http://", "https://")):
+            raise ConfigError("Frigate base URL must start with http:// or https://")
+        result = await self.test_frigate_connection(config)
+        if not result.ok:
+            raise ConfigError(f"Frigate connection failed, settings not saved: {result.detail}")
 
     # -- reload hooks (called by admin config endpoints) --------------------
     async def reload_mqtt(self) -> None:

@@ -95,6 +95,14 @@ class Settings(BaseSettings):
     # alongside a single-replica ingest workload. Default True = compose monolith.
     enable_ingest: bool = True
 
+    # --- Frigate known_plates sync ------------------------------------------
+    # On start-up (ingest workload only): import Frigate's lpr.known_plates into the
+    # DB, then export DB plates missing from Frigate. Additive; never removes anything.
+    frigate_sync_on_startup: bool = False  # opt-in
+    # "saveonly" writes Frigate's config file (takes effect on Frigate's next restart);
+    # "restart" also restarts Frigate — only ever triggered when plates were added.
+    frigate_config_save_option: Literal["saveonly", "restart"] = "saveonly"
+
     # --- WebAuthn (passkeys) ----------------------------------------------
     # rp_id must equal the hostname the app is served from (no port, no scheme).
     # Set to "localhost" for local dev; your domain for production.

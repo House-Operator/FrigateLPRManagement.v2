@@ -95,3 +95,11 @@ class GarageResult:
     @property
     def is_success(self) -> bool:
         return self.status is GarageActionStatus.SUCCESS
+
+
+class InvalidImport(DomainError):
+    """An imported document failed validation (nothing was written)."""
+
+
+class FrigateSyncError(DomainError):
+    """Frigate could not be read/written (unreachable, rejected, unexpected shape)."""

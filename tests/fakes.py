@@ -262,6 +262,9 @@ class _FakePlateRepo:
     async def all_enabled(self) -> list[Plate]:
         return [p for p in self._db.plates.values() if p.enabled]
 
+    async def all(self) -> list[Plate]:
+        return sorted(self._db.plates.values(), key=lambda p: p.id)
+
 
 class _FakeRecognitionRepo:
     def __init__(self, db: FakeDB) -> None:
