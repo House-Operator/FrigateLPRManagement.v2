@@ -186,25 +186,26 @@ async def _frigate_panel(container: Container, actor: User) -> None:
 
         async def save_frigate() -> None:
             try:
+                new_config = FrigateConfig(
+                    recognition_topic=(topic.value or "").strip()
+                    or "frigate/tracked_object_update",
+                    frigate_base_url=(base_url.value or "").strip() or None,
+                    cameras=tuple(
+                        r.to_filter() for r in cam_rows if (r.name_in.value or "").strip()
+                    ),
+                    global_min_score=float(global_score.value or 0.0),
+                )
+                ui.notify("Validating Frigate connection…", type="ongoing", timeout=3000)
+                await container.validate_frigate_config(new_config)  # fails => not saved
                 async with container.uow_factory() as uow:
-                    await uow.config.set_frigate(
-                        FrigateConfig(
-                            recognition_topic=(topic.value or "").strip()
-                            or "frigate/tracked_object_update",
-                            frigate_base_url=(base_url.value or "").strip() or None,
-                            cameras=tuple(
-                                r.to_filter() for r in cam_rows if (r.name_in.value or "").strip()
-                            ),
-                            global_min_score=float(global_score.value or 0.0),
-                        )
-                    )
+                    await uow.config.set_frigate(new_config)
                     await uow.audit.record(
                         NewAuditLog(action=AuditAction.CONFIG_FRIGATE_UPDATED, actor_id=actor.id)
                     )
                 await container.reload_frigate()
                 ui.notify("Frigate config saved", type="positive")
             except DomainError as exc:
-                ui.notify(str(exc), type="negative")
+                ui.notify(str(exc), type="negative", timeout=10000)
 
         async def test_frigate_conn() -> None:
             ui.notify("Testing Frigate connection…", type="ongoing", timeout=3000)

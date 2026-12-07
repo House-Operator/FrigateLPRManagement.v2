@@ -59,6 +59,15 @@ app:
     cooldownFailMode: closed   # closed (fail-safe) | open
     reopenOnIdleStall: false
     deviceCallTimeoutS: 10
+  # Frigate known_plates sync (needs Settings -> Frigate base URL). Runs only in a
+  # workload with ENABLE_INGEST=true (monolith / split ingest), never in the web tier.
+  frigate:
+    # Import Frigate's lpr.known_plates into the DB, then add DB plates Frigate lacks,
+    # each time the ingest/monolith pod starts. Opt-in; the Plates page can sync on demand.
+    syncOnStartup: false
+    # saveonly = write Frigate's config (applies on its next restart);
+    # restart  = also restart Frigate, only when plates were actually added.
+    configSaveOption: saveonly
   rateLimit:
     loginPerMinute: 5
     garageMinIntervalS: 3

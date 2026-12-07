@@ -30,6 +30,9 @@ data:
   COOLDOWN_FAIL_MODE: {{ .Values.app.garage.cooldownFailMode | quote }}
   REOPEN_ON_IDLE_STALL: {{ .Values.app.garage.reopenOnIdleStall | quote }}
   DEVICE_CALL_TIMEOUT_S: {{ .Values.app.garage.deviceCallTimeoutS | quote }}
+  # Frigate known_plates sync
+  FRIGATE_SYNC_ON_STARTUP: {{ .Values.app.frigate.syncOnStartup | quote }}
+  FRIGATE_CONFIG_SAVE_OPTION: {{ .Values.app.frigate.configSaveOption | quote }}
   # Rate limiting
   RATE_LIMIT_LOGIN_PER_MINUTE: {{ .Values.app.rateLimit.loginPerMinute | quote }}
   RATE_LIMIT_GARAGE_MIN_INTERVAL_S: {{ .Values.app.rateLimit.garageMinIntervalS | quote }}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from app.domain.models.audit import NewAuditLog
 from app.domain.models.plate import NewPlate, Plate, PlateUpdate
 from app.domain.models.user import User
@@ -126,6 +128,12 @@ class PlateService:
                 )
             )
         await self._invalidate(existing.normalized_plate_number)
+        await self._reindex()
+
+    async def after_bulk_change(self, normalized_numbers: Iterable[str]) -> None:
+        """Refresh the cache after a bulk write (import/sync) done outside this service."""
+        for normalized in normalized_numbers:
+            await self._invalidate(normalized)
         await self._reindex()
 
     async def warm_cache(self) -> None:

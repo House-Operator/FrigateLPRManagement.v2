@@ -78,6 +78,39 @@ All app/DB/Redis/auth/tuning settings come from the environment
 Garage tuning knobs that were hardcoded in v1 are now settings
 (`GARAGE_OPEN_POSITION`, `COOLDOWN_TTL_S`, `COOLDOWN_FAIL_MODE`, …).
 
+## Plate import / export & Frigate sync
+
+Admin only (UI: **Plates** page; API: `/api/v1/plates/...`).
+
+**JSON** — `GET /plates/export` downloads every plate with its labels;
+`POST /plates/import[?overwrite=true]` takes that document as the request body.
+Input is untrusted: size-capped (2 MiB / 10 000 plates), strictly schema-validated
+(unknown fields, wrong types, control characters, over-long values are rejected),
+and **all-or-nothing** — if anything is invalid nothing is imported and the error
+never echoes the offending value. Plates are matched on their *normalized* number,
+so re-importing never duplicates; by default an existing plate only gains labels
+(`overwrite=true` replaces its fields). Afterwards the import is also reconciled with
+Frigate (the same deduplicating sync, shown in the result); pass `sync_frigate=false` /
+untick the UI switch to skip that. The import never fails because Frigate is down. Convert a v1 CSV with
+`uv run python scripts/csv_to_plates_json.py v1_plates.csv plates.json`.
+**Plate files hold real owner data and are gitignored (`/plates*.json`) — never commit them.**
+
+**Frigate `lpr.known_plates`** — a plate's `allowed_labels` are the *names* under
+`known_plates` in Frigate's config. Requires **Settings → Frigate → base URL**; saving
+that setting is rejected unless Frigate answers and its config API (`/api/config/raw`)
+is readable. Optionally on start-up (opt-in: `FRIGATE_SYNC_ON_STARTUP=true`, or Helm
+`app.frigate.syncOnStartup`; ingest workload only, retried while Frigate boots) and on demand (`POST /plates/frigate/{sync,import,export}`)
+the app imports Frigate's plates into the DB, then adds DB plates that Frigate lacks.
+
+- Additive and deduplicated: nothing already in Frigate's config is removed or rewritten
+  (comments, ordering and other sections are preserved; a missing `lpr` / `known_plates`
+  is created). Deletions do not propagate in either direction.
+- Only enabled, labelled plates are exported. Non-plain Frigate entries (e.g. regexes) are
+  left untouched and not imported.
+- `FRIGATE_CONFIG_SAVE_OPTION=saveonly` (default) writes Frigate's config file; set
+  `restart` to also restart Frigate — only when plates were actually added.
+- Frigate must expose the config API without auth (e.g. internal port 5000).
+
 ## Testing & quality gates
 
 ```bash

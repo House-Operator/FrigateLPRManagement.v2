@@ -75,6 +75,30 @@ class PlatePatch(BaseModel):
     user_owner_id: int | None = None
 
 
+class ImportReportOut(BaseModel):
+    created: int
+    updated: int
+    unchanged: int
+    duplicates_merged: int
+
+
+class FrigateSyncOut(BaseModel):
+    status: str
+    detail: str
+    summary: str
+    imported: ImportReportOut | None
+    exported: int
+    already_in_frigate: int
+    skipped_entries: list[str]
+    unlabeled: int
+
+
+class PlateImportOut(ImportReportOut):
+    """JSON import result; ``frigate`` is null when reconciliation was not requested."""
+
+    frigate: FrigateSyncOut | None = None
+
+
 class RecognitionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int

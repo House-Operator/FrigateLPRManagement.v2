@@ -88,3 +88,8 @@ class SqlAlchemyPlateRepo:
         stmt = select(PlateORM).where(PlateORM.enabled.is_(True))
         rows = (await self._s.execute(stmt)).scalars().all()
         return [plate_to_domain(r) for r in rows]
+
+    async def all(self) -> list[Plate]:
+        stmt = select(PlateORM).order_by(PlateORM.id)
+        rows = (await self._s.execute(stmt)).scalars().all()
+        return [plate_to_domain(r) for r in rows]

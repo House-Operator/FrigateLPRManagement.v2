@@ -30,6 +30,7 @@ dependencies = [
     "pyjwt>=2.10",
     "itsdangerous>=2.2",
     "webauthn>=2.0",
+    "ruamel.yaml>=0.18",
 ]
 
 [project.scripts]

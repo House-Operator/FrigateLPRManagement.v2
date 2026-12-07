@@ -9,13 +9,16 @@ they never import infrastructure.
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 
 from nicegui import app, ui
+from nicegui.events import UploadEventArguments
 
 from app.container import Container
 from app.domain.models.plate import PlateUpdate
 from app.domain.models.user import User
 from app.domain.values.enums import Role
+from app.domain.values.plate_transfer import MAX_IMPORT_BYTES, FrigateSyncReport, SyncStatus
 from app.domain.values.results import AuthenticationError, DomainError
 from app.interfaces.ui.pages.settings import register_settings_page
 
@@ -572,6 +575,85 @@ def register_pages() -> None:
                     ui.button("Delete", on_click=confirm_delete).props("color=negative")
             dialog.open()
 
+        async def export_json() -> None:
+            try:
+                document = await container.plate_transfer.export_document(user)
+            except DomainError as exc:
+                ui.notify(str(exc), type="negative")
+                return
+            ui.download.content(
+                document.model_dump_json(indent=2), "plates.json", "application/json"
+            )
+
+        def import_json_dialog() -> None:
+            with ui.dialog() as dialog, ui.card().classes("w-96 gap-4"):
+                ui.label("Import plates (JSON)").classes("text-lg font-bold")
+                ui.label(
+                    "Existing plates are matched by normalized number — never duplicated. "
+                    "The file is validated first; if anything is invalid nothing is imported."
+                ).classes("text-sm text-gray-500")
+                overwrite = ui.switch("Overwrite fields of existing plates", value=False)
+                reconcile = ui.switch("Also reconcile with Frigate (deduplicated)", value=True)
+                result = ui.label("").classes("text-sm")
+
+                async def on_upload(e: UploadEventArguments) -> None:
+                    try:
+                        outcome = await container.frigate_sync.import_json(
+                            user,
+                            await e.file.read(),
+                            overwrite=bool(overwrite.value),
+                            sync_frigate=bool(reconcile.value),
+                        )
+                    except DomainError as exc:
+                        result.set_text(str(exc))
+                        ui.notify("Import failed — nothing was imported", type="negative")
+                        return
+                    report = outcome.report
+                    text = (
+                        f"Created {report.created}, updated {report.updated}, "
+                        f"unchanged {report.unchanged}, duplicates merged "
+                        f"{report.duplicates_merged}."
+                    )
+                    if outcome.frigate is not None:
+                        text += f" Frigate: {outcome.frigate.summary()}"
+                    result.set_text(text)
+                    ui.notify("Import complete", type="positive")
+                    await refresh()
+
+                ui.upload(
+                    on_upload=on_upload,
+                    max_file_size=MAX_IMPORT_BYTES,
+                    auto_upload=True,
+                    label="Choose plates.json",
+                ).props("accept=.json,application/json flat").classes("w-full")
+                with ui.row().classes("justify-end w-full"):
+                    ui.button("Close", on_click=dialog.close).props("flat")
+            dialog.open()
+
+        async def run_frigate(action: Callable[..., Awaitable[FrigateSyncReport]]) -> None:
+            ui.notify("Talking to Frigate…", type="ongoing", timeout=3000)
+            report = await action(actor_id=user.id)
+            ok = report.status is SyncStatus.OK
+            ui.notify(report.summary(), type="positive" if ok else "negative", timeout=10000)
+            if ok:
+                await refresh()
+
+        if user.role.satisfies(Role.ADMIN):
+            with ui.row().classes("gap-2 items-center"):
+                ui.button("Export JSON", icon="download", on_click=export_json).props("flat")
+                ui.button("Import JSON", icon="upload", on_click=import_json_dialog).props("flat")
+                with ui.dropdown_button("Frigate", icon="sync").props("flat"):
+                    ui.item(
+                        "Sync both ways", on_click=lambda: run_frigate(container.frigate_sync.sync)
+                    )
+                    ui.item(
+                        "Import from Frigate",
+                        on_click=lambda: run_frigate(container.frigate_sync.import_from_frigate),
+                    )
+                    ui.item(
+                        "Export to Frigate",
+                        on_click=lambda: run_frigate(container.frigate_sync.export_to_frigate),
+                    )
         if user.role.satisfies(Role.OPERATOR):
             table.on("edit", handle_edit)
             table.on("delete", handle_delete)

@@ -4,14 +4,122 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from app.container import Container
 from app.domain.models.plate import PlateUpdate
-from app.interfaces.api.deps import RequireOperator, RequireViewer, get_container
-from app.interfaces.api.schemas import Page, PlateCreate, PlateOut, PlatePatch
+from app.domain.values.plate_transfer import MAX_IMPORT_BYTES, FrigateSyncReport
+from app.interfaces.api.deps import RequireAdmin, RequireOperator, RequireViewer, get_container
+from app.interfaces.api.schemas import (
+    FrigateSyncOut,
+    ImportReportOut,
+    Page,
+    PlateCreate,
+    PlateImportOut,
+    PlateOut,
+    PlatePatch,
+)
 
 router = APIRouter(prefix="/plates", tags=["plates"])
+
+
+def _sync_out(report: FrigateSyncReport) -> FrigateSyncOut:
+    imp = report.imported
+    return FrigateSyncOut(
+        status=report.status.value,
+        detail=report.detail,
+        summary=report.summary(),
+        imported=(
+            ImportReportOut(
+                created=imp.created,
+                updated=imp.updated,
+                unchanged=imp.unchanged,
+                duplicates_merged=imp.duplicates_merged,
+            )
+            if imp
+            else None
+        ),
+        exported=report.exported,
+        already_in_frigate=report.already_in_frigate,
+        skipped_entries=list(report.skipped_entries),
+        unlabeled=report.unlabeled,
+    )
+
+
+async def _read_capped_body(request: Request) -> bytes:
+    """Read the request body, refusing anything over the import size cap."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_IMPORT_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "file too large")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_IMPORT_BYTES:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "file too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+# NOTE: the fixed-path routes below must be declared before ``/{plate_id}``.
+@router.get("/export")
+async def export_plates(
+    user: RequireAdmin,
+    container: Annotated[Container, Depends(get_container)],
+) -> Response:
+    """Download every plate (with labels) as a JSON document."""
+    document = await container.plate_transfer.export_document(user)
+    return Response(
+        content=document.model_dump_json(indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="plates.json"'},
+    )
+
+
+@router.post("/import", response_model=PlateImportOut)
+async def import_plates(
+    request: Request,
+    user: RequireAdmin,
+    container: Annotated[Container, Depends(get_container)],
+    overwrite: bool = Query(False, description="Replace fields of plates that already exist"),
+    sync_frigate: bool = Query(
+        True, description="Afterwards reconcile (deduplicate) with Frigate's known_plates"
+    ),
+) -> PlateImportOut:
+    """Import a plates JSON document (request body). Validated; all-or-nothing."""
+    raw = await _read_capped_body(request)
+    result = await container.frigate_sync.import_json(
+        user, raw, overwrite=overwrite, sync_frigate=sync_frigate
+    )
+    r = result.report
+    return PlateImportOut(
+        created=r.created,
+        updated=r.updated,
+        unchanged=r.unchanged,
+        duplicates_merged=r.duplicates_merged,
+        frigate=_sync_out(result.frigate) if result.frigate else None,
+    )
+
+
+@router.post("/frigate/sync", response_model=FrigateSyncOut)
+async def sync_with_frigate(
+    user: RequireAdmin, container: Annotated[Container, Depends(get_container)]
+) -> FrigateSyncOut:
+    return _sync_out(await container.frigate_sync.sync(actor_id=user.id))
+
+
+@router.post("/frigate/import", response_model=FrigateSyncOut)
+async def import_from_frigate(
+    user: RequireAdmin, container: Annotated[Container, Depends(get_container)]
+) -> FrigateSyncOut:
+    return _sync_out(await container.frigate_sync.import_from_frigate(actor_id=user.id))
+
+
+@router.post("/frigate/export", response_model=FrigateSyncOut)
+async def export_to_frigate(
+    user: RequireAdmin, container: Annotated[Container, Depends(get_container)]
+) -> FrigateSyncOut:
+    return _sync_out(await container.frigate_sync.export_to_frigate(actor_id=user.id))
 
 
 @router.get("", response_model=Page[PlateOut])
