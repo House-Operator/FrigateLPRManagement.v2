@@ -12,6 +12,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from pydantic import Field, field_validator, model_validator
@@ -28,6 +29,10 @@ _PLACEHOLDER_MARKERS = (
     "ozhe",
 )
 _MIN_SECRET_BYTES = 32
+# Passwords that shipped in examples/defaults — never acceptable outside dev.
+_WEAK_PASSWORDS = frozenset(
+    {"lpr", "password", "postgres", "redis", "lpr-db-password", "lpr-redis-password"}
+)
 
 
 class Settings(BaseSettings):
@@ -64,6 +69,10 @@ class Settings(BaseSettings):
     # --- Sessions ----------------------------------------------------------
     session_max_age_seconds: int = 86_400
     cookie_secure: bool = True
+    # Operator/admin actions (door control, settings, user mgmt) need a session that was
+    # established with a passkey; password-only sessions are downgraded to viewer
+    # (they can still reach the account page to enrol a passkey). Set false to disable.
+    require_passkey_for_privileged: bool = True
 
     # --- Garage tuning (v1 module constants are now settings) --------------
     garage_open_position: int = 90
@@ -77,7 +86,10 @@ class Settings(BaseSettings):
     device_call_timeout_s: float = 10.0
 
     # --- Rate limiting -----------------------------------------------------
-    rate_limit_login_per_minute: int = 5
+    rate_limit_login_per_minute: int = 5  # per (account, client IP); hourly cap below
+    rate_limit_login_per_ip_per_minute: int = 20  # per client IP, any account
+    rate_limit_login_per_account_per_hour: int = 20  # per account, any IP (distributed guessing)
+    rate_limit_passkey_begin_per_minute: int = 30  # per client IP
     rate_limit_garage_min_interval_s: float = 3.0
 
     # --- Retention ---------------------------------------------------------
@@ -88,6 +100,13 @@ class Settings(BaseSettings):
     cors_origins: list[str] = Field(default_factory=list)
     host: str = "0.0.0.0"  # noqa: S104 - bound inside container network only
     port: int = 8000
+    # Comma-separated IPs/CIDRs of the reverse proxy / gateway whose X-Forwarded-For is
+    # trusted. Without it the rate limiter sees the proxy's address, not the client's.
+    forwarded_allow_ips: str = "127.0.0.1"
+    # Interactive API docs: default on in dev only.
+    docs_enabled: bool | None = None
+    # Prometheus /metrics requires this bearer token; unset => /metrics is 404 outside dev.
+    metrics_token: str | None = None
 
     # When False, the web process serves UI/API only and spawns no background
     # workers (MQTT ingest, GarageController, outbox, retention scheduler). Used
@@ -123,6 +142,29 @@ class Settings(BaseSettings):
     def is_dev(self) -> bool:
         return self.app_env == "dev"
 
+    @property
+    def docs_are_enabled(self) -> bool:
+        return self.is_dev if self.docs_enabled is None else self.docs_enabled
+
+    def security_warnings(self) -> list[str]:
+        """Non-fatal posture issues, logged once at start-up."""
+        warnings: list[str] = []
+        if not self.webauthn_origin.lower().startswith("https://") and not self.is_dev:
+            warnings.append(
+                "WEBAUTHN_ORIGIN is not https — passkeys (and so privileged access, when "
+                "REQUIRE_PASSKEY_FOR_PRIVILEGED is on) will not work"
+            )
+        if self.webauthn_rp_id == "localhost" and not self.is_dev:
+            warnings.append("WEBAUTHN_RP_ID is 'localhost' — set it to the served hostname")
+        if urlsplit(self.redis_url).password in (None, ""):
+            warnings.append("REDIS_URL has no password")
+        if self.forwarded_allow_ips.strip() in ("", "127.0.0.1") and not self.is_dev:
+            warnings.append(
+                "FORWARDED_ALLOW_IPS is the default — behind a proxy/gateway, login rate "
+                "limits will see the proxy's address instead of the client's"
+            )
+        return warnings
+
     @model_validator(mode="after")
     def _enforce_secure_defaults(self) -> Settings:
         problems: list[str] = []
@@ -142,6 +184,8 @@ class Settings(BaseSettings):
         if self.admin_password is not None and self._is_placeholder(self.admin_password):
             problems.append("ADMIN_PASSWORD must not be a shipped placeholder value.")
 
+        problems.extend(self._datastore_credential_problems())
+
         if self.cookie_secure is False and not self.is_dev:
             problems.append("COOKIE_SECURE must be true outside dev (cookies over TLS only).")
 
@@ -154,6 +198,19 @@ class Settings(BaseSettings):
         return self
 
     # --- validation helpers -----------------------------------------------
+    def _datastore_credential_problems(self) -> list[str]:
+        """Prod must not boot against a passwordless / placeholder / shipped-default DB."""
+        problems: list[str] = []
+        db_password = urlsplit(self.database_url).password or ""
+        if not db_password or self._is_placeholder(db_password) or db_password in _WEAK_PASSWORDS:
+            problems.append("DATABASE_URL must carry a strong, non-placeholder database password.")
+        redis_password = urlsplit(self.redis_url).password
+        if redis_password and (
+            self._is_placeholder(redis_password) or redis_password in _WEAK_PASSWORDS
+        ):
+            problems.append("REDIS_URL carries a placeholder/shipped-default password.")
+        return problems
+
     @staticmethod
     def _is_placeholder(value: str) -> bool:
         low = value.lower()

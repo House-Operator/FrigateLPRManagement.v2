@@ -45,6 +45,9 @@ def app_main(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
     # Cookie must NOT be Secure, or httpx won't send it back over plain http.
     monkeypatch.setenv("COOKIE_SECURE", "false")
+    # Existing CRUD tests use a password session; the passkey requirement is exercised
+    # explicitly (and switched on per-test) in the session-security tests below.
+    monkeypatch.setenv("REQUIRE_PASSKEY_FOR_PRIVILEGED", "false")
     monkeypatch.setenv("SNAPSHOT_DIR", os.environ.get("SNAPSHOT_DIR", "/tmp/snapshots"))
 
     # Imported lazily, AFTER env is set, so the module-level app picks it up.
@@ -81,6 +84,8 @@ async def running_app(app_main: ModuleType) -> AsyncIterator[object]:
 
     app = app_main.app
     async with LifespanManager(app):
+        # Rate-limit counters / sessions live in Redis and would leak between tests.
+        await app.state.container.redis.flushdb()
         yield app
 
 
@@ -145,3 +150,92 @@ async def test_admin_login_and_plate_crud(running_app: object) -> None:
         page = listing.json()
         assert page["total"] >= 1
         assert any(item["id"] == plate_id for item in page["items"])
+
+
+# ---------------------------------------------------------------------------
+# Session / auth hardening
+# ---------------------------------------------------------------------------
+async def _login(client: AsyncClient, password: str = ADMIN_PASSWORD) -> object:
+    return await client.post(
+        "/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": password}
+    )
+
+
+async def _login_and_rotate(client: AsyncClient) -> None:
+    """Login and clear the bootstrap must-change flag (so other endpoints open up)."""
+    assert (await _login(client)).status_code == 200  # type: ignore[attr-defined]
+    done = await client.post(
+        "/api/v1/auth/change-password", json={"new_password": NEW_ADMIN_PASSWORD}
+    )
+    assert done.status_code == 200, done.text
+
+
+async def test_password_only_session_is_capped_to_viewer(
+    running_app: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions = running_app.state.container.sessions  # type: ignore[attr-defined]
+    monkeypatch.setattr(sessions, "_require_passkey", True)
+    async with _client(running_app) as client:
+        login = await _login(client)
+        assert login.status_code == 200, login.text  # type: ignore[attr-defined]
+        body = login.json()  # type: ignore[attr-defined]
+        assert body["role"] == "viewer" and body["restricted"] is True
+        assert body["auth_method"] == "password"
+        await client.post("/api/v1/auth/change-password", json={"new_password": NEW_ADMIN_PASSWORD})
+        assert (await client.get("/api/v1/plates")).status_code == 200  # read is fine
+        write = await client.post(
+            "/api/v1/plates", json={"plate_number": "AB123", "owner_name": ""}
+        )
+        assert write.status_code == 403  # operator/admin actions need a passkey session
+        assert (await client.get("/api/v1/users")).status_code == 403
+        assert (await client.post("/api/v1/garage/open")).status_code == 403
+
+
+async def test_logout_revokes_the_session_server_side(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await _login_and_rotate(client)
+        stolen = dict(client.cookies)
+        assert (await client.post("/api/v1/auth/logout")).status_code == 204
+    # Replaying the pre-logout cookie must fail: the record is gone server-side.
+    async with _client(running_app) as thief:
+        thief.cookies.update(stolen)
+        assert (await thief.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_password_change_revokes_other_sessions(running_app: object) -> None:
+    async with _client(running_app) as a, _client(running_app) as b:
+        await _login_and_rotate(a)  # session A (rotated password)
+        assert (await _login(b, NEW_ADMIN_PASSWORD)).status_code == 200  # type: ignore[attr-defined]
+        assert (await b.get("/api/v1/auth/me")).status_code == 200
+        changed = await a.post(
+            "/api/v1/auth/change-password", json={"new_password": "another-strong-pass-789"}
+        )
+        assert changed.status_code == 200
+        assert (await a.get("/api/v1/auth/me")).status_code == 200  # A re-issued
+        assert (await b.get("/api/v1/auth/me")).status_code == 401  # B revoked
+
+
+async def test_login_issues_a_fresh_session_id(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await _login_and_rotate(client)
+        first = dict(client.cookies)
+        assert (await _login(client, NEW_ADMIN_PASSWORD)).status_code == 200  # type: ignore[attr-defined]
+        assert dict(client.cookies) != first  # new id, not the old one re-used
+    async with _client(running_app) as replay:
+        replay.cookies.update(first)
+        assert (await replay.get("/api/v1/auth/me")).status_code == 401  # old id revoked
+
+
+async def test_login_is_throttled_per_account_and_ip(running_app: object) -> None:
+    async with _client(running_app) as client:
+        codes = [(await _login(client, f"wrong-password-{i}")).status_code for i in range(7)]  # type: ignore[attr-defined]
+    assert codes[:5] == [401] * 5  # 5/min per (account, IP)
+    assert codes[5:] == [429, 429]
+
+
+async def test_oversized_login_input_is_rejected(running_app: object) -> None:
+    async with _client(running_app) as client:
+        resp = await client.post(
+            "/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": "x" * 100_000}
+        )
+    assert resp.status_code == 422

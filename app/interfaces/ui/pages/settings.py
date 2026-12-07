@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from nicegui import app as nicegui_app
 from nicegui import ui
 
 from app.container import Container
@@ -14,6 +13,7 @@ from app.domain.models.user import User
 from app.domain.values.enums import AuditAction, Role
 from app.domain.values.results import DomainError
 from app.domain.values.tuning import CameraFilter
+from app.interfaces.ui.auth import current_session
 
 
 def _get_container() -> Container:
@@ -23,19 +23,17 @@ def _get_container() -> Container:
 
 
 async def _admin_guard() -> User | None:
-    uid = nicegui_app.storage.user.get("uid")
-    if not uid:
+    resolved = await current_session()
+    if resolved is None:
         ui.navigate.to("/login")
         return None
-    user = await _get_container().auth.load_user(int(uid))
-    if user is None or not user.is_active:
-        nicegui_app.storage.user.clear()
-        ui.navigate.to("/login")
+    if resolved.user.must_change_password:
+        ui.navigate.to("/change-password")
         return None
-    if not user.role.satisfies(Role.ADMIN):
+    if not resolved.user.role.satisfies(Role.ADMIN):  # capped to viewer on password-only sessions
         ui.navigate.to("/")
         return None
-    return user
+    return resolved.user
 
 
 # ---------------------------------------------------------------------------

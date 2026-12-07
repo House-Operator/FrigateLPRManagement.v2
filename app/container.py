@@ -24,6 +24,7 @@ from app.domain.services.auth import AuthService
 from app.domain.services.frigate_sync_service import FrigateSyncService
 from app.domain.services.garage_controller import GarageController
 from app.domain.services.ingest import IngestRecognition
+from app.domain.services.login_throttle import LoginThrottle
 from app.domain.services.outbox_processor import OutboxProcessor
 from app.domain.services.outcome import RecognitionOutcomeSink
 from app.domain.services.passkey_service import PasskeyService
@@ -33,6 +34,7 @@ from app.domain.services.plate_transfer_service import PlateTransferService
 from app.domain.services.recognition_recorder import RecognitionRecorder
 from app.domain.services.recognition_service import RecognitionService
 from app.domain.services.retention import RetentionService
+from app.domain.services.session_service import SessionService
 from app.domain.services.user_service import UserService
 from app.domain.values.plate_transfer import SyncStatus
 from app.domain.values.results import ConfigError
@@ -54,6 +56,7 @@ from app.infrastructure.redis.cache import RedisPlateCache
 from app.infrastructure.redis.client import build_redis
 from app.infrastructure.redis.cooldown import RedisCooldown
 from app.infrastructure.redis.ratelimit import RedisRateLimiter
+from app.infrastructure.redis.sessions import RedisSessionStore
 from app.infrastructure.storage.filesystem import FilesystemSnapshotStorage
 from app.infrastructure.tasks.supervisor import TaskSupervisor
 
@@ -133,6 +136,18 @@ class Container:
             policy_source=self._event_filter_policy,
         )
         self.auth = AuthService(uow_factory=self.uow_factory)
+        self.sessions = SessionService(
+            store=RedisSessionStore(self.redis),
+            uow_factory=self.uow_factory,
+            ttl_s=settings.session_max_age_seconds,
+            require_passkey_for_privileged=settings.require_passkey_for_privileged,
+        )
+        self.login_throttle = LoginThrottle(
+            self.rate_limiter,
+            per_account_ip_per_minute=settings.rate_limit_login_per_minute,
+            per_ip_per_minute=settings.rate_limit_login_per_ip_per_minute,
+            per_account_per_hour=settings.rate_limit_login_per_account_per_hour,
+        )
         self.plates = PlateService(uow_factory=self.uow_factory, cache=self.cache)
         self.plate_transfer = PlateTransferService(
             uow_factory=self.uow_factory, plates=self.plates, clock=self.clock

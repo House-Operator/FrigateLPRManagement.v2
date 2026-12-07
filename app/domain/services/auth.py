@@ -10,6 +10,8 @@ import secrets
 from dataclasses import dataclass
 
 from app.core.security import (
+    MAX_EMAIL_LENGTH,
+    MAX_PASSWORD_LENGTH,
     WeakPasswordError,
     hash_password,
     needs_rehash,
@@ -33,23 +35,56 @@ class AuthService:
     def __init__(self, *, uow_factory: UnitOfWorkFactory) -> None:
         self._uow_factory = uow_factory
 
-    async def authenticate(self, email: str, password: str) -> User:
+    async def authenticate(
+        self, email: str, password: str, *, client_ip: str | None = None
+    ) -> User:
+        # Bound untrusted input BEFORE hashing/auditing: argon2 on a huge password is a
+        # CPU/memory DoS, and the email lands in the audit log.
+        if len(password) > MAX_PASSWORD_LENGTH or len(email) > MAX_EMAIL_LENGTH:
+            raise AuthenticationError("invalid credentials")
+        who = email.strip().lower()
+        origin = f" ip={client_ip}" if client_ip else ""
         async with self._uow_factory() as uow:
-            user = await uow.users.get_by_email(email.strip().lower())
+            user = await uow.users.get_by_email(who)
             # Verify even when the user is missing to reduce timing oracles.
             reference = user.hashed_password if user else hash_password("invalid")
             ok = verify_password(reference, password)
             if user is None or not ok or not user.is_active:
                 await uow.audit.record(
-                    NewAuditLog(action=AuditAction.LOGIN_FAILURE, notes=email.strip().lower())
+                    NewAuditLog(action=AuditAction.LOGIN_FAILURE, notes=f"{who}{origin}"[:500])
                 )
                 raise AuthenticationError("invalid credentials")
             if needs_rehash(user.hashed_password):
                 await uow.users.update(user.id, {"hashed_password": hash_password(password)})
             await uow.audit.record(
-                NewAuditLog(action=AuditAction.LOGIN_SUCCESS, actor_id=user.id, notes=user.email)
+                NewAuditLog(
+                    action=AuditAction.LOGIN_SUCCESS,
+                    actor_id=user.id,
+                    notes=f"{user.email}{origin}"[:500],
+                )
             )
             return user
+
+    async def reauthenticate(
+        self, user_id: int, password: str, *, client_ip: str | None = None
+    ) -> None:
+        """Re-verify the CURRENT user's password before a sensitive action (e.g. adding a
+        passkey), so a hijacked session alone can't plant a permanent backdoor."""
+        if len(password) > MAX_PASSWORD_LENGTH:
+            raise AuthenticationError("invalid credentials")
+        async with self._uow_factory() as uow:
+            user = await uow.users.get(user_id)
+            reference = user.hashed_password if user else hash_password("invalid")
+            ok = verify_password(reference, password)
+            if user is None or not ok or not user.is_active:
+                await uow.audit.record(
+                    NewAuditLog(
+                        action=AuditAction.LOGIN_FAILURE,
+                        actor_id=user_id,
+                        notes=f"reauth{' ip=' + client_ip if client_ip else ''}"[:500],
+                    )
+                )
+                raise AuthenticationError("invalid credentials")
 
     async def load_user(self, user_id: int) -> User | None:
         """Load the live user for a session (enforces deactivation on each request)."""

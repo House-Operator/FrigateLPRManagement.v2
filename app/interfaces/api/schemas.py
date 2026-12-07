@@ -10,8 +10,8 @@ from app.domain.values.enums import Role
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
-    password: str
+    email: EmailStr = Field(max_length=254)
+    password: str = Field(max_length=128)  # bound before argon2 sees it
 
 
 class ChangePasswordRequest(BaseModel):
@@ -26,6 +26,13 @@ class UserOut(BaseModel):
     is_active: bool
     must_change_password: bool
     created_at: datetime
+
+
+class SessionUserOut(UserOut):
+    """The signed-in user as this session sees them (role may be capped)."""
+
+    restricted: bool = False  # True => password-only session, privileged role capped
+    auth_method: str = "password"
 
 
 class UserCreate(BaseModel):
