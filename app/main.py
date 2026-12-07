@@ -22,6 +22,7 @@ from app.core.settings import Settings, get_settings
 from app.interfaces.api.middleware import SecurityHeadersMiddleware, install_exception_handlers
 from app.interfaces.api.router import api_router
 from app.interfaces.ui.pages import register_pages
+from app.interfaces.ui.session_routes import router as ui_session_router
 
 _log = get_logger("main")
 
@@ -65,7 +66,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
     # Server-side session cookie — installed explicitly so it wraps BOTH the API
     # (request.session) and the NiceGUI UI. NiceGUI detects this and reuses it
-    # rather than adding its own (so app.storage.user shares the same session).
+    # rather than adding its own: one cookie for API and UI (UI login rotates it through
+    # /auth/establish).
     app.add_middleware(
         SessionMiddleware,
         secret_key=derive_key(settings.secret_key, "api-session-cookie"),
@@ -84,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     install_exception_handlers(app)
     app.include_router(api_router)
+    app.include_router(ui_session_router)
 
     _static = Path(__file__).parent / "interfaces" / "ui" / "static"
     # Register icons with NiceGUI's own router so they're served at the right level.

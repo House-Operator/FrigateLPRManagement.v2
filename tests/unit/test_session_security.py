@@ -33,6 +33,7 @@ def _user(uid: int, role: Role, *, active: bool = True) -> User:
 class _Store:
     def __init__(self) -> None:
         self.data: dict[str, SessionData] = {}
+        self.tickets: dict[str, tuple[str, str]] = {}
         self._n = 0
 
     async def create(self, user_id: int, method: AuthMethod, ttl_s: int) -> str:
@@ -49,6 +50,14 @@ class _Store:
 
     async def revoke_all_for_user(self, user_id: int) -> None:
         self.data = {k: v for k, v in self.data.items() if v.user_id != user_id}
+
+    async def issue_handoff(self, session_id: str, browser_id: str, ttl_s: int) -> str:
+        ticket = f"ticket-{len(self.tickets) + 1}"
+        self.tickets[ticket] = (session_id, browser_id)
+        return ticket
+
+    async def redeem_handoff(self, ticket: str) -> tuple[str, str] | None:
+        return self.tickets.pop(ticket, None)
 
 
 # -- policy -----------------------------------------------------------------
@@ -205,3 +214,34 @@ def test_derive_key_is_deterministic_and_purpose_bound() -> None:
     assert a1 != derive_key("s" * 40, "nicegui-storage")
     assert a1 != derive_key("t" * 40, "api-session-cookie")
     assert "s" * 40 not in a1
+
+
+# -- UI login handoff (cookie rotation) ---------------------------------------
+def _service() -> SessionService:
+    return SessionService(
+        store=_Store(),
+        uow_factory=FakeUnitOfWorkFactory(),
+        ttl_s=60,
+        require_passkey_for_privileged=False,
+    )
+
+
+async def test_handoff_ticket_is_single_use() -> None:
+    svc = _service()
+    ticket = await svc.issue_handoff("sid-1", "browser-a")
+    assert await svc.redeem_handoff(ticket, "browser-a") == "sid-1"
+    assert await svc.redeem_handoff(ticket, "browser-a") is None
+
+
+async def test_handoff_ticket_only_works_from_the_issuing_browser() -> None:
+    svc = _service()
+    ticket = await svc.issue_handoff("sid-1", "browser-a")
+    assert await svc.redeem_handoff(ticket, "browser-b") is None  # login-CSRF / forwarded link
+    assert await svc.redeem_handoff(ticket, "browser-a") is None  # and it is burned either way
+
+
+async def test_handoff_rejects_unknown_ticket_and_missing_browser_id() -> None:
+    svc = _service()
+    assert await svc.redeem_handoff("nope", "browser-a") is None
+    ticket = await svc.issue_handoff("sid-1", "")
+    assert await svc.redeem_handoff(ticket, "") is None  # an empty id never matches

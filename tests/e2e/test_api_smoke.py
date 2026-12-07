@@ -10,6 +10,8 @@ persisted per client, so a logged-in client keeps its session.
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
@@ -19,6 +21,8 @@ from asgi_lifespan import LifespanManager
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from tests.conftest import require_database_url
+
+from app.domain.values.session import AuthMethod
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -281,3 +285,85 @@ async def test_security_headers_are_present(running_app: object) -> None:
         "cross-origin-resource-policy",
     ):
         assert name in headers, name
+
+
+# ---------------------------------------------------------------------------
+# UI login hand-off: the session cookie (and NiceGUI's browser id) is replaced
+# ---------------------------------------------------------------------------
+def _cookie_payload(client: AsyncClient) -> dict[str, object]:
+    raw = client.cookies.get("session")
+    assert raw, "no session cookie"
+    return json.loads(base64.b64decode(raw.split(".")[0]))  # type: ignore[no-any-return]
+
+
+async def _ticket_for(app: object, browser_id: str) -> str:
+    container = app.state.container  # type: ignore[attr-defined]
+    user = await container.auth.authenticate(ADMIN_EMAIL, ADMIN_PASSWORD)
+    sid = await container.sessions.start(user, AuthMethod.PASSWORD)
+    return await container.sessions.issue_handoff(sid, browser_id)
+
+
+async def test_ui_handoff_replaces_cookie_and_browser_id(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")  # what a visitor (or a cookie-planting attacker) starts with
+        planted_id = _cookie_payload(client)["id"]
+        assert isinstance(planted_id, str)
+        ticket = await _ticket_for(running_app, planted_id)
+
+        done = await client.get("/auth/establish", params={"t": ticket, "next": "/"})
+        assert done.status_code == 303 and done.headers["location"] == "/"
+        assert "sid" in _cookie_payload(client)
+        assert "id" not in _cookie_payload(client)  # old browser id dropped
+        assert (await client.get("/api/v1/auth/me")).status_code == 200  # session is live
+
+        await client.get("/login")  # next NiceGUI request mints a fresh browser id
+        assert _cookie_payload(client)["id"] != planted_id
+        assert "sid" in _cookie_payload(client)  # ...and the session survives it
+
+
+async def test_ui_handoff_ticket_is_single_use(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(client)["id"]))
+        assert (await client.get("/auth/establish", params={"t": ticket})).headers[
+            "location"
+        ] == "/"
+        async with _client(running_app) as replay:
+            await replay.get("/login")
+            again = await replay.get("/auth/establish", params={"t": ticket})
+            assert again.headers["location"] == "/login"
+            assert "sid" not in _cookie_payload(replay)
+
+
+async def test_ui_handoff_ticket_is_bound_to_the_issuing_browser(running_app: object) -> None:
+    async with _client(running_app) as victim, _client(running_app) as attacker:
+        await attacker.get("/login")
+        await victim.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(attacker)["id"]))
+        # The attacker's ticket, replayed from the victim's browser, must not log it in.
+        forced = await victim.get("/auth/establish", params={"t": ticket})
+        assert forced.headers["location"] == "/login"
+        assert "sid" not in _cookie_payload(victim)
+        assert (await victim.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_ui_handoff_does_not_redirect_off_site(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(client)["id"]))
+        done = await client.get(
+            "/auth/establish", params={"t": ticket, "next": "https://evil.example/"}
+        )
+        assert done.headers["location"] == "/"
+
+
+async def test_ui_logout_clear_drops_the_session_cookie(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(client)["id"]))
+        await client.get("/auth/establish", params={"t": ticket})
+        assert "sid" in _cookie_payload(client)
+        cleared = await client.get("/auth/clear", params={"next": "/login"})
+        assert cleared.headers["location"] == "/login"
+        assert client.cookies.get("session") is None  # emptied session => cookie deleted
+        assert (await client.get("/api/v1/auth/me")).status_code == 401

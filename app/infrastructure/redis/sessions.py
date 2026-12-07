@@ -20,10 +20,15 @@ from app.domain.values.session import AuthMethod, SessionData
 _log = get_logger("sessions")
 _PREFIX = "session:"
 _USER_PREFIX = "user_sessions:"
+_HANDOFF_PREFIX = "session_handoff:"
 
 
 def _key(session_id: str) -> str:
     return _PREFIX + hashlib.sha256(session_id.encode()).hexdigest()
+
+
+def _handoff_key(ticket: str) -> str:
+    return _HANDOFF_PREFIX + hashlib.sha256(ticket.encode()).hexdigest()
 
 
 class RedisSessionStore:
@@ -76,3 +81,31 @@ class RedisSessionStore:
         except RedisError as exc:
             _log.error("session_revoke_all_failed", error=str(exc))
             raise TransientInfra("could not revoke sessions") from exc
+
+    async def issue_handoff(self, session_id: str, browser_id: str, ttl_s: int) -> str:
+        ticket = secrets.token_urlsafe(32)
+        try:
+            await self._r.set(
+                _handoff_key(ticket),
+                json.dumps({"sid": session_id, "bid": browser_id}),
+                ex=ttl_s,
+            )
+        except RedisError as exc:
+            _log.error("session_handoff_failed", error=str(exc))
+            raise TransientInfra("could not create session handoff") from exc
+        return ticket
+
+    async def redeem_handoff(self, ticket: str) -> tuple[str, str] | None:
+        try:
+            raw = await self._r.getdel(_handoff_key(ticket))  # atomic: single use
+        except RedisError as exc:
+            _log.warning("session_handoff_lookup_failed", error=str(exc))
+            return None  # fail closed
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw)
+            sid, bid = data["sid"], data["bid"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        return (sid, bid) if isinstance(sid, str) and isinstance(bid, str) else None

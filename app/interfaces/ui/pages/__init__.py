@@ -1,9 +1,8 @@
 """NiceGUI UI — Python-only pages mounted on the FastAPI app.
 
-Auth state lives in NiceGUI's server-side per-user storage (``app.storage.user``)
-keyed by a signed httpOnly cookie — no credential is stored in the browser
-(v1 localStorage gap closed). Pages call domain services from the Container;
-they never import infrastructure.
+Auth state is an opaque server-side session id in the signed httpOnly session cookie
+(see ``app.interfaces.ui.auth``) — no credential is stored in the browser. Pages call
+domain services from the Container; they never import infrastructure.
 """
 
 from __future__ import annotations
@@ -21,7 +20,13 @@ from app.domain.values.enums import Role
 from app.domain.values.plate_transfer import MAX_IMPORT_BYTES, FrigateSyncReport, SyncStatus
 from app.domain.values.results import AuthenticationError, DomainError
 from app.domain.values.session import AuthMethod
-from app.interfaces.ui.auth import begin_session, client_ip, current_session, end_session
+from app.interfaces.ui.auth import (
+    LOGOUT_URL,
+    begin_session,
+    client_ip,
+    current_session,
+    end_session,
+)
 from app.interfaces.ui.pages.settings import register_settings_page
 
 # ---------------------------------------------------------------------------
@@ -107,7 +112,7 @@ async def _guard(required: Role = Role.VIEWER) -> User | None:
 
 
 def _layout(title: str, user: User) -> None:
-    if app.storage.user.get("restricted"):
+    if app.storage.client.get("restricted"):
         with ui.row().classes("w-full bg-amber-100 text-amber-900 px-4 py-2 items-center gap-2"):
             ui.icon("lock")
             ui.label(
@@ -141,7 +146,7 @@ async def _logout() -> None:
     uid = await end_session()
     if uid:
         await _container().auth.record_logout(uid)
-    ui.navigate.to("/login")
+    ui.navigate.to(LOGOUT_URL)
 
 
 class _LabelEditor:
@@ -237,14 +242,18 @@ def register_pages() -> None:
                         user = await container.auth.authenticate(
                             email.value or "", password.value or "", client_ip=ip
                         )
-                        await begin_session(user, AuthMethod.PASSWORD)
+                        target = await begin_session(
+                            user,
+                            AuthMethod.PASSWORD,
+                            next_path="/change-password" if user.must_change_password else "/",
+                        )
                     except AuthenticationError:
                         ui.notify("Invalid credentials", type="negative")
                         return
                     except DomainError:
                         ui.notify("Sign-in is temporarily unavailable", type="negative")
                         return
-                    ui.navigate.to("/change-password" if user.must_change_password else "/")
+                    ui.navigate.to(target)
 
                 email.on("keydown.enter", do_login)
                 password.on("keydown.enter", do_login)
@@ -301,12 +310,16 @@ def register_pages() -> None:
                 user = await container.passkeys.complete_authentication(
                     session_key, json.dumps(data)
                 )
-                await begin_session(user, AuthMethod.PASSKEY)
+                target = await begin_session(
+                    user,
+                    AuthMethod.PASSKEY,
+                    next_path="/change-password" if user.must_change_password else "/",
+                )
             except DomainError:
                 ui.notify("Passkey authentication failed", type="negative")
                 _show_pw_form()
                 return
-            ui.navigate.to("/change-password" if user.must_change_password else "/")
+            ui.navigate.to(target)
 
         # Auto-attempt passkey on every page load.
         await _run_passkey_auth()
@@ -330,12 +343,12 @@ def register_pages() -> None:
                     # Revoke every session of this user (a stolen one included), then
                     # re-issue this browser's session under a fresh id.
                     await container.sessions.end_all(user.id)
-                    await begin_session(user, method)
+                    target = await begin_session(user, method)
                 except DomainError as exc:
                     ui.notify(str(exc), type="negative")
                     return
                 ui.notify("Password updated", type="positive")
-                ui.navigate.to("/")
+                ui.navigate.to(target)
 
             pw.on("keydown.enter", do_change)
             ui.button("Update", on_click=do_change).classes("w-full")

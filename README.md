@@ -80,7 +80,8 @@ Then configure MQTT / Frigate / ESPHome in the admin UI (Settings) or via
   Account page, then sign in with it. Passkeys require user verification; passkeys registered
   before this was enforced may need re-enrolling.
 - **Server-side sessions** (Redis): revoked on logout and password change; a fresh session id
-  is issued at login. Logins are throttled per account+IP, per IP, and per account.
+  is issued at login — for the UI the whole session cookie, NiceGUI's browser id included, is
+  replaced through a single-use, browser-bound hand-off (`/auth/establish`). Logins are throttled per account+IP, per IP, and per account.
 - **Outbound targets** (MQTT/ESPHome/Frigate) may not be loopback, link-local/metadata,
   unspecified, multicast or reserved addresses; LAN (RFC1918) is allowed.
 - `/metrics` needs `Authorization: Bearer $METRICS_TOKEN` (404 when unset); `/health/*` are

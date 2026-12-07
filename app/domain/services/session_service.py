@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hmac
+
 from app.domain.models.user import User
 from app.domain.policies.session import effective_user
 from app.domain.ports.sessions import SessionStorePort
 from app.domain.ports.uow import UnitOfWorkFactory
 from app.domain.values.session import AuthMethod, ResolvedSession
+
+HANDOFF_TTL_S = 60
 
 
 class SessionService:
@@ -55,3 +59,18 @@ class SessionService:
     async def end_all(self, user_id: int) -> None:
         """Revoke every session of a user (password change, deactivation, …)."""
         await self._store.revoke_all_for_user(user_id)
+
+    async def issue_handoff(self, session_id: str, browser_id: str) -> str:
+        """One-time ticket the UI hands to a plain HTTP request so the session cookie (and
+        the browser id inside it) can be rotated — websocket handlers cannot set cookies."""
+        return await self._store.issue_handoff(session_id, browser_id, HANDOFF_TTL_S)
+
+    async def redeem_handoff(self, ticket: str, browser_id: str) -> str | None:
+        """Consume the ticket; return the session id only if it was issued for THIS browser."""
+        redeemed = await self._store.redeem_handoff(ticket)
+        if redeemed is None or not browser_id:
+            return None
+        session_id, bound_browser = redeemed
+        if not hmac.compare_digest(bound_browser.encode(), browser_id.encode()):
+            return None
+        return session_id

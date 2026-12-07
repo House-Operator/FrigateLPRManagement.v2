@@ -24,3 +24,13 @@ class SessionStorePort(Protocol):
     async def revoke(self, session_id: str) -> None: ...
 
     async def revoke_all_for_user(self, user_id: int) -> None: ...
+
+    async def issue_handoff(self, session_id: str, browser_id: str, ttl_s: int) -> str:
+        """Mint a single-use, short-lived ticket that exchanges for ``session_id`` — but only
+        from the browser identified by ``browser_id`` (binds it, defeating login CSRF)."""
+        ...
+
+    async def redeem_handoff(self, ticket: str) -> tuple[str, str] | None:
+        """Atomically consume a ticket -> ``(session_id, browser_id)``; None if unknown,
+        expired or already used. Must fail CLOSED (None) on errors."""
+        ...
