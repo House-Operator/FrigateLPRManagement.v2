@@ -40,6 +40,7 @@ jobs:
       packages: write # push the image
       id-token: write # keyless signing of the provenance attestation
       attestations: write
+      artifact-metadata: write # storage record for the attested artifact
     outputs:
       version: ${{ steps.ver.outputs.version }}
       digest: ${{ steps.build.outputs.digest }}
@@ -123,6 +124,7 @@ jobs:
       packages: write # push the chart
       id-token: write
       attestations: write
+      artifact-metadata: write # storage record for the attested chart
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
