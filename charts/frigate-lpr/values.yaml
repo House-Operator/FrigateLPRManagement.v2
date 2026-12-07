@@ -111,12 +111,21 @@ webauthn:
 # subchart and the app's connection URL so they can never disagree.
 #
 # When existingSecret is set, THAT secret must supply every key the app reads:
-# SECRET_KEY, ENCRYPTION_KEY, DATABASE_URL, REDIS_URL (+ ADMIN_PASSWORD if used),
-# and you must also point postgresql.auth.existingSecret / redis.auth.existingSecret
-# at it (or use external datastores).
+# SECRET_KEY, ENCRYPTION_KEY, DATABASE_URL, REDIS_URL (+ ADMIN_PASSWORD, METRICS_TOKEN if
+# used). With the bundled datastores it must also hold POSTGRES_PASSWORD / REDIS_PASSWORD
+# (the datastores default to this same Secret; override with
+# postgresql.auth.existingSecret / redis.auth.existingSecret). Values are never rendered.
 secrets:
   create: true
   existingSecret: ""           # if set, the chart consumes it and renders none
+  # How the workloads receive the Secret:
+  #   env   — injected as environment variables (envFrom).
+  #   files — mounted read-only at `mountPath`; the app reads them via SECRETS_DIR (file name =
+  #           Secret key, e.g. SECRET_KEY, DATABASE_URL) and the bundled Postgres/Redis read
+  #           their password from a mounted file. Nothing secret appears in the pod spec/env.
+  # Use `files` with a SealedSecret/External-Secret: set create=false + existingSecret=<name>.
+  delivery: env
+  mountPath: /run/secrets/lpr
   # Generate strong values:
   #   python -c "import secrets; print(secrets.token_urlsafe(48))"
   #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"

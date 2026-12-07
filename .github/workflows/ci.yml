@@ -141,10 +141,11 @@ jobs:
           tar -xzf kubeconform.tgz && sudo mv kubeconform /usr/local/bin/kubeconform
           helm version
           kubeconform -v
-      - name: helm lint (monolith + split)
+      - name: helm lint (monolith + split + sealed/mounted secrets)
         run: |
           helm lint "$CHART" --values "$CHART/ci/monolith-values.yaml"
           helm lint "$CHART" --values "$CHART/ci/split-values.yaml"
+          helm lint "$CHART" --values "$CHART/ci/sealed-values.yaml"
       - name: Render + validate (monolith)
         run: |
           helm template t "$CHART" --values "$CHART/ci/monolith-values.yaml" --namespace lpr \
@@ -153,6 +154,18 @@ jobs:
         run: |
           helm template t "$CHART" --values "$CHART/ci/split-values.yaml" --namespace lpr \
             | kubeconform -ignore-missing-schemas -kubernetes-version 1.30.0 -summary -strict
+      - name: Render + validate (existing Secret, mounted as files)
+        run: |
+          helm template t "$CHART" --values "$CHART/ci/sealed-values.yaml" --namespace lpr \
+            > sealed.yaml
+          kubeconform -ignore-missing-schemas -kubernetes-version 1.30.0 -summary -strict sealed.yaml
+          # No Secret rendered, and no workload receives secrets through env.
+          if grep -q '^kind: Secret' sealed.yaml; then
+            echo "::error::chart rendered a Secret although secrets.create=false"; exit 1
+          fi
+          if grep -nE 'secretRef:|secretKeyRef:' sealed.yaml; then
+            echo "::error::secrets injected as env in files mode"; exit 1
+          fi
       - name: Guard must reject split + ReadWriteOnce
         run: |
           if helm template t "$CHART" --values "$CHART/ci/split-values.yaml" \

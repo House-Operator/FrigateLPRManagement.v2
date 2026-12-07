@@ -8,6 +8,7 @@ too weak, or equals a shipped placeholder — unless ``APP_ENV == "dev"``.
 
 from __future__ import annotations
 
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -245,5 +246,11 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Return the process-wide settings singleton (cached)."""
-    return Settings()
+    """Return the process-wide settings singleton (cached).
+
+    If ``SECRETS_DIR`` is set (e.g. a Kubernetes Secret mounted read-only), secret values are
+    read from files in it, named after the setting (``SECRET_KEY``, ``DATABASE_URL`` …), so they
+    never have to be injected as environment variables. Real env vars still take precedence.
+    """
+    secrets_dir = os.environ.get("SECRETS_DIR")
+    return Settings(_secrets_dir=secrets_dir) if secrets_dir else Settings()

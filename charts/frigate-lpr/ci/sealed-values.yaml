@@ -1,0 +1,22 @@
+# SealedSecret / External-Secrets style: the chart renders NO Secret; it consumes an
+# existing one (produced by the controller) and mounts it as files.
+topology: monolith
+
+secrets:
+  create: false
+  existingSecret: lpr-secrets
+  delivery: files
+
+image:
+  repository: ghcr.io/example/frigate-lpr
+  tag: "0.0.0-ci"
+
+httpRoute:
+  enabled: true
+  hostname: lpr.example.com
+  parentRefs:
+    - name: gateway
+      namespace: gateway-system
+
+serviceMonitor:
+  enabled: true

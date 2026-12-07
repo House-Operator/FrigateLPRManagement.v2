@@ -21,6 +21,14 @@ Each `fail` aborts `helm template`/`install` with an actionable message.
 {{- fail "frigate-lpr: set secrets.create=true (chart renders the Secret) OR secrets.existingSecret=<name> (you provide it)." -}}
 {{- end -}}
 
+{{- /* 3b. delivery mode */ -}}
+{{- if not (or (eq .Values.secrets.delivery "env") (eq .Values.secrets.delivery "files")) -}}
+{{- fail (printf "frigate-lpr: secrets.delivery must be \"env\" or \"files\", got %q" .Values.secrets.delivery) -}}
+{{- end -}}
+{{- if and (eq .Values.secrets.delivery "files") (not (hasPrefix "/" .Values.secrets.mountPath)) -}}
+{{- fail "frigate-lpr: secrets.mountPath must be an absolute path." -}}
+{{- end -}}
+
 {{- /* 4. when the chart renders the Secret, the required app secrets must be present */ -}}
 {{- if .Values.secrets.create -}}
 {{- if not .Values.secrets.secretKey -}}
@@ -34,8 +42,8 @@ Each `fail` aborts `helm template`/`install` with an actionable message.
 {{- /* 5. bundled datastores need their password set (single source for subchart + app URL).
      Skip when an existingSecret is provided — the secret supplies the password at runtime. */ -}}
 {{- if .Values.postgresql.enabled -}}
-{{- if and (not .Values.postgresql.auth.password) (not .Values.postgresql.auth.existingSecret) -}}
-{{- fail "frigate-lpr: postgresql.auth.password is required when postgresql.enabled and no postgresql.auth.existingSecret is set." -}}
+{{- if and (not .Values.postgresql.auth.password) (not .Values.postgresql.auth.existingSecret) (not .Values.secrets.existingSecret) -}}
+{{- fail "frigate-lpr: postgresql.auth.password is required when postgresql.enabled and no postgresql.auth.existingSecret / secrets.existingSecret is set." -}}
 {{- end -}}
 {{- else -}}
 {{- if not .Values.externalDatabase.host -}}
@@ -43,8 +51,8 @@ Each `fail` aborts `helm template`/`install` with an actionable message.
 {{- end -}}
 {{- end -}}
 {{- if .Values.redis.enabled -}}
-{{- if and (not .Values.redis.auth.password) (not .Values.redis.auth.existingSecret) -}}
-{{- fail "frigate-lpr: redis.auth.password is required when redis.enabled and no redis.auth.existingSecret is set." -}}
+{{- if and (not .Values.redis.auth.password) (not .Values.redis.auth.existingSecret) (not .Values.secrets.existingSecret) -}}
+{{- fail "frigate-lpr: redis.auth.password is required when redis.enabled and no redis.auth.existingSecret / secrets.existingSecret is set." -}}
 {{- end -}}
 {{- else -}}
 {{- if not .Values.externalRedis.host -}}

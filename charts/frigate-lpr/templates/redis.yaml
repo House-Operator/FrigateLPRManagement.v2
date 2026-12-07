@@ -64,26 +64,40 @@ spec:
             - -c
             - |
               umask 077
+              {{- if eq .Values.secrets.delivery "files" }}
+              printf 'requirepass %s\n' "$(cat /run/secrets/redis/password)" > /conf/redis.conf
+              {{- else }}
               printf 'requirepass %s\n' "$REDIS_PASSWORD" > /conf/redis.conf
+              {{- end }}
               exec redis-server /conf/redis.conf --appendonly yes --dir /data
+          {{- if ne .Values.secrets.delivery "files" }}
           env:
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ $pwSecret }}
                   key: {{ $pwKey }}
+          {{- end }}
           ports:
             - name: redis
               containerPort: 6379
           readinessProbe:
             exec:
+              {{- if eq .Values.secrets.delivery "files" }}
+              command: ["sh", "-c", "REDISCLI_AUTH=\"$(cat /run/secrets/redis/password)\" redis-cli ping | grep -q PONG"]
+              {{- else }}
               command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+              {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
             exec:
+              {{- if eq .Values.secrets.delivery "files" }}
+              command: ["sh", "-c", "REDISCLI_AUTH=\"$(cat /run/secrets/redis/password)\" redis-cli ping | grep -q PONG"]
+              {{- else }}
               command: ["sh", "-c", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+              {{- end }}
             initialDelaySeconds: 30
             periodSeconds: 20
             timeoutSeconds: 5
@@ -94,10 +108,24 @@ spec:
               mountPath: /data
             - name: conf
               mountPath: /conf
+            {{- if eq .Values.secrets.delivery "files" }}
+            - name: redis-password
+              mountPath: /run/secrets/redis
+              readOnly: true
+            {{- end }}
       volumes:
         - name: conf
           emptyDir:
             medium: Memory
+        {{- if eq .Values.secrets.delivery "files" }}
+        - name: redis-password
+          secret:
+            secretName: {{ $pwSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ $pwKey }}
+                path: password
+        {{- end }}
         {{- if not .Values.redis.persistence.enabled }}
         - name: data
           emptyDir: {}
