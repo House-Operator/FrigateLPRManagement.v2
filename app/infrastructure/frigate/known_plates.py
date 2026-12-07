@@ -176,15 +176,27 @@ class FrigateKnownPlatesClient:
             raise FrigateSyncError(f"cannot read Frigate config: {type(exc).__name__}") from exc
         if len(resp.content) > _MAX_CONFIG_BYTES:
             raise FrigateSyncError("Frigate config is unexpectedly large")
-        text = resp.text
-        if "json" in resp.headers.get("content-type", ""):
-            try:  # some Frigate versions return the YAML as a JSON string
-                decoded = json.loads(text)
-            except ValueError as exc:
+        return self._unwrap(resp.text, resp.headers.get("content-type", ""))
+
+    @staticmethod
+    def _unwrap(text: str, content_type: str) -> str:
+        """Frigate returns the YAML either as plain text or JSON-encoded as one string
+        (``"mqtt:\\n  host: …"``), and the Content-Type does not reliably tell which — so decide
+        from the body: a document that starts with a double quote is a JSON string, never a
+        Frigate config (a top-level scalar is not a mapping)."""
+        declared_json = "json" in content_type
+        if not declared_json and not text.lstrip().startswith('"'):
+            return text
+        try:
+            decoded = json.loads(text)
+        except ValueError as exc:
+            if declared_json:
                 raise FrigateSyncError("Frigate returned malformed JSON for the config") from exc
-            if not isinstance(decoded, str):
-                raise FrigateSyncError("Frigate /api/config/raw returned an unexpected shape")
-            text = decoded
+            return text  # starts with a quote but is not JSON: let the YAML parser judge it
+        if isinstance(decoded, str):
+            return decoded
+        if declared_json:
+            raise FrigateSyncError("Frigate /api/config/raw returned an unexpected shape")
         return text
 
     @staticmethod
@@ -195,7 +207,11 @@ class FrigateKnownPlatesClient:
         except YAMLError as exc:
             raise FrigateSyncError("Frigate config is not valid YAML") from exc
         if not isinstance(data, CommentedMap):
-            raise FrigateSyncError("Frigate config is not a YAML mapping")
+            # Name the shape we got (never the content: configs hold credentials).
+            raise FrigateSyncError(
+                f"Frigate config is not a YAML mapping (parsed as {type(data).__name__}, "
+                f"{len(text)} characters)"
+            )
         return yml, data
 
     async def _save(self, text: str) -> None:
