@@ -13,12 +13,19 @@ from app.interfaces.api.deps import SESSION_ID
 
 router = APIRouter(prefix="/auth", include_in_schema=False)
 
-_ALLOWED_NEXT = frozenset({"/", "/change-password", "/login"})  # never an open redirect
+
+def _safe_target(requested: str) -> str:
+    """Map the requested ``next`` onto a fixed set of local paths. Every branch returns a
+    string literal, so no user-controlled text ever reaches the redirect (no open redirect)."""
+    if requested == "/change-password":
+        return "/change-password"
+    if requested == "/login":
+        return "/login"
+    return "/"
 
 
 def _redirect(path: str) -> RedirectResponse:
-    target = path if path in _ALLOWED_NEXT else "/"
-    response = RedirectResponse(target, status_code=303)
+    response = RedirectResponse(_safe_target(path), status_code=303)
     response.headers["Cache-Control"] = "no-store"
     return response
 
