@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from nicegui import app as nicegui_app
 from nicegui import ui
 
 from app.container import Container
@@ -14,6 +13,7 @@ from app.domain.models.user import User
 from app.domain.values.enums import AuditAction, Role
 from app.domain.values.results import DomainError
 from app.domain.values.tuning import CameraFilter
+from app.interfaces.ui.auth import current_session
 
 
 def _get_container() -> Container:
@@ -23,19 +23,17 @@ def _get_container() -> Container:
 
 
 async def _admin_guard() -> User | None:
-    uid = nicegui_app.storage.user.get("uid")
-    if not uid:
+    resolved = await current_session()
+    if resolved is None:
         ui.navigate.to("/login")
         return None
-    user = await _get_container().auth.load_user(int(uid))
-    if user is None or not user.is_active:
-        nicegui_app.storage.user.clear()
-        ui.navigate.to("/login")
+    if resolved.user.must_change_password:
+        ui.navigate.to("/change-password")
         return None
-    if not user.role.satisfies(Role.ADMIN):
+    if not resolved.user.role.satisfies(Role.ADMIN):  # capped to viewer on password-only sessions
         ui.navigate.to("/")
         return None
-    return user
+    return resolved.user
 
 
 # ---------------------------------------------------------------------------
@@ -105,20 +103,20 @@ async def _mqtt_panel(container: Container, actor: User) -> None:
 
         async def save_mqtt() -> None:
             try:
+                new_config = MqttConfig(
+                    enabled=bool(enabled.value),
+                    host=(host.value or "").strip(),
+                    port=int(port.value or 1883),
+                    username=(username.value or "").strip() or None,
+                    password=password.value or None,
+                    client_id=(client_id.value or "").strip() or "frigate-lpr",
+                    tls_enabled=bool(tls.value),
+                    tls_ca_cert=(tls_ca.value or "").strip() or None,
+                    tls_insecure=bool(tls_insecure.value),
+                )
+                await container.validate_mqtt_config(new_config)
                 async with container.uow_factory() as uow:
-                    await uow.config.set_mqtt(
-                        MqttConfig(
-                            enabled=bool(enabled.value),
-                            host=(host.value or "").strip(),
-                            port=int(port.value or 1883),
-                            username=(username.value or "").strip() or None,
-                            password=password.value or None,
-                            client_id=(client_id.value or "").strip() or "frigate-lpr",
-                            tls_enabled=bool(tls.value),
-                            tls_ca_cert=(tls_ca.value or "").strip() or None,
-                            tls_insecure=bool(tls_insecure.value),
-                        )
-                    )
+                    await uow.config.set_mqtt(new_config)
                     await uow.audit.record(
                         NewAuditLog(action=AuditAction.CONFIG_MQTT_UPDATED, actor_id=actor.id)
                     )
@@ -260,16 +258,16 @@ async def _esphome_panel(container: Container, actor: User) -> None:
                     new_api_key = ""  # explicit clear
                 else:
                     new_api_key = None  # nothing to change
+                new_config = EsphomeConfig(
+                    host=(host.value or "").strip(),
+                    port=int(port.value or 6053),
+                    api_key=new_api_key,
+                    device_name=(device_name.value or "").strip(),
+                    cover_entity_key=int(raw_key) if raw_key is not None else None,
+                )
+                await container.validate_esphome_config(new_config)
                 async with container.uow_factory() as uow:
-                    await uow.config.set_esphome(
-                        EsphomeConfig(
-                            host=(host.value or "").strip(),
-                            port=int(port.value or 6053),
-                            api_key=new_api_key,
-                            device_name=(device_name.value or "").strip(),
-                            cover_entity_key=int(raw_key) if raw_key is not None else None,
-                        )
-                    )
+                    await uow.config.set_esphome(new_config)
                     await uow.audit.record(
                         NewAuditLog(action=AuditAction.CONFIG_ESPHOME_UPDATED, actor_id=actor.id)
                     )

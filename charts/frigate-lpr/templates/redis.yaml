@@ -56,10 +56,16 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-          command: ["redis-server"]
-          # k8s expands $(REDIS_PASSWORD) from the env var below, so the password
-          # is sourced from the Secret rather than written into the manifest.
-          args: ["--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "yes", "--dir", "/data"]
+          # The password comes from the Secret via env and is written to a config file on
+          # an in-memory emptyDir — never onto the process command line (visible in ps /
+          # /proc/*/cmdline).
+          command:
+            - sh
+            - -c
+            - |
+              umask 077
+              printf 'requirepass %s\n' "$REDIS_PASSWORD" > /conf/redis.conf
+              exec redis-server /conf/redis.conf --appendonly yes --dir /data
           env:
             - name: REDIS_PASSWORD
               valueFrom:
@@ -86,6 +92,16 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: conf
+              mountPath: /conf
+      volumes:
+        - name: conf
+          emptyDir:
+            medium: Memory
+        {{- if not .Values.redis.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
   {{- if .Values.redis.persistence.enabled }}
   volumeClaimTemplates:
     - metadata:
@@ -98,9 +114,5 @@ spec:
         {{- if .Values.redis.persistence.storageClass }}
         storageClassName: {{ .Values.redis.persistence.storageClass | quote }}
         {{- end }}
-  {{- else }}
-      volumes:
-        - name: data
-          emptyDir: {}
   {{- end }}
 {{- end }}

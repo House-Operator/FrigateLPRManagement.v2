@@ -31,6 +31,22 @@ updates:
         update-types:
           ["version-update:semver-major", "version-update:semver-minor"]
 
+  # Image digests in docker-compose.yml (postgres/redis).
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(docker)"
+    ignore:
+      # Stay on the current major lines; digest refreshes still flow.
+      - dependency-name: "postgres"
+        update-types:
+          ["version-update:semver-major"]
+      - dependency-name: "redis"
+        update-types:
+          ["version-update:semver-major"]
+
   # Pinned GitHub Actions SHAs.
   - package-ecosystem: "github-actions"
     directory: "/"

@@ -1,4 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- /* App pods only — selectorLabels alone would also match the bundled Postgres/Redis. */ -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -9,56 +11,127 @@ spec:
   podSelector:
     matchLabels:
       {{- include "frigate-lpr.selectorLabels" . | nindent 6 }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [monolith, web, ingest, migrate, retention]
   policyTypes:
     - Ingress
     - Egress
   ingress:
-    # HTTP from anywhere (the Gateway / proxy). Tighten with a namespaceSelector
-    # for your Gateway's namespace if desired.
+    # HTTP. With `ingressFrom` empty any source may connect (Gateway, kubelet probes,
+    # Prometheus); set it to pin the Gateway's namespace/pods.
     - ports:
         - port: 8000
           protocol: TCP
+      {{- with $np.ingressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
   egress:
     # DNS
-    - to: []
-      ports:
+    - ports:
         - port: 53
           protocol: UDP
         - port: 53
           protocol: TCP
-    # Datastores (bundled or external) — Postgres + Redis.
-    - to: []
+    # Postgres
+    - ports:
+        - port: 5432
+          protocol: TCP
+      {{- if .Values.postgresql.enabled }}
+      to:
+        - podSelector:
+            matchLabels:
+              {{- include "frigate-lpr.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: postgresql
+      {{- else if $np.externalDatastoreCIDRs }}
+      to:
+        {{- range $np.externalDatastoreCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+    # Redis
+    - ports:
+        - port: 6379
+          protocol: TCP
+      {{- if .Values.redis.enabled }}
+      to:
+        - podSelector:
+            matchLabels:
+              {{- include "frigate-lpr.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: redis
+      {{- else if $np.externalDatastoreCIDRs }}
+      to:
+        {{- range $np.externalDatastoreCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+    # ESPHome garage device (native API, 6053)
+    - ports:
+        - port: 6053
+          protocol: TCP
+      to:
+        {{- range (ternary (list $np.esphomeCIDR) $np.lanCIDRs (ne $np.esphomeCIDR "")) }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+    # MQTT broker (Frigate events)
+    - ports:
+        - port: 1883
+          protocol: TCP
+        - port: 8883
+          protocol: TCP
+      to:
+        {{- range (ternary (list $np.mqttCIDR) $np.lanCIDRs (ne $np.mqttCIDR "")) }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+    # Frigate HTTP API (snapshots, known_plates sync)
+    - ports:
+        {{- range $np.frigatePorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+      to:
+        {{- range (ternary $np.extraEgressCIDRs $np.lanCIDRs (gt (len $np.extraEgressCIDRs) 0)) }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+{{- if or .Values.postgresql.enabled .Values.redis.enabled }}
+---
+# Bundled datastores accept connections from the app pods only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "frigate-lpr.fullname" . }}-datastores
+  labels:
+    {{- include "frigate-lpr.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "frigate-lpr.selectorLabels" . | nindent 6 }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [postgresql, redis]
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "frigate-lpr.selectorLabels" . | nindent 14 }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [monolith, web, ingest, migrate, retention]
       ports:
         - port: 5432
           protocol: TCP
         - port: 6379
           protocol: TCP
-    {{- if .Values.networkPolicy.esphomeCIDR }}
-    # ESPHome garage device on the LAN (native API port 6053).
-    - to:
-        - ipBlock:
-            cidr: {{ .Values.networkPolicy.esphomeCIDR | quote }}
-      ports:
-        - port: 6053
-          protocol: TCP
-    {{- end }}
-    {{- if .Values.networkPolicy.mqttCIDR }}
-    # Frigate MQTT broker on the LAN.
-    - to:
-        - ipBlock:
-            cidr: {{ .Values.networkPolicy.mqttCIDR | quote }}
-      ports:
-        - port: 1883
-          protocol: TCP
-        - port: 8883
-          protocol: TCP
-    {{- end }}
-    {{- with .Values.networkPolicy.extraEgressCIDRs }}
-    # Extra allowed egress (e.g. Frigate HTTP for snapshot fetch).
-    - to:
-        {{- range . }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
-    {{- end }}
+{{- end }}
 {{- end }}

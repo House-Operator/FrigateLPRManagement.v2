@@ -25,6 +25,7 @@ from webauthn import (
     verify_authentication_response,
     verify_registration_response,
 )
+from webauthn.helpers.exceptions import WebAuthnException
 from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
     PublicKeyCredentialDescriptor,
@@ -89,7 +90,9 @@ class PasskeyService:
             exclude_credentials=exclude,
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=ResidentKeyRequirement.REQUIRED,
-                user_verification=UserVerificationRequirement.PREFERRED,
+                # REQUIRED: a passkey that skips PIN/biometric is possession-only; this one
+                # unlocks a physical door, so insist on user verification.
+                user_verification=UserVerificationRequirement.REQUIRED,
             ),
         )
 
@@ -110,12 +113,16 @@ class PasskeyService:
         padding = (4 - len(challenge_b64) % 4) % 4
         challenge_bytes = base64.urlsafe_b64decode(challenge_b64 + "=" * padding)
 
-        verification = verify_registration_response(
-            credential=json.loads(response_json),
-            expected_challenge=challenge_bytes,
-            expected_rp_id=self._rp_id,
-            expected_origin=self._origin,
-        )
+        try:
+            verification = verify_registration_response(
+                credential=json.loads(response_json),
+                expected_challenge=challenge_bytes,
+                expected_rp_id=self._rp_id,
+                expected_origin=self._origin,
+                require_user_verification=True,
+            )
+        except (WebAuthnException, ValueError, KeyError, TypeError) as exc:
+            raise AuthenticationError("passkey registration could not be verified") from exc
 
         credential_id = base64.urlsafe_b64encode(verification.credential_id).decode().rstrip("=")
         public_key = (
@@ -146,7 +153,7 @@ class PasskeyService:
         """Return (options_json, session_key). session_key must be echoed back in complete."""
         opts = generate_authentication_options(
             rp_id=self._rp_id,
-            user_verification=UserVerificationRequirement.PREFERRED,
+            user_verification=UserVerificationRequirement.REQUIRED,
         )
         session_key = secrets.token_urlsafe(32)
         challenge = base64.urlsafe_b64encode(opts.challenge).decode().rstrip("=")
@@ -163,9 +170,16 @@ class PasskeyService:
         padding = (4 - len(challenge_b64) % 4) % 4
         challenge_bytes = base64.urlsafe_b64decode(challenge_b64 + "=" * padding)
 
-        resp = json.loads(response_json)
+        try:
+            resp = json.loads(response_json)
+        except ValueError as exc:
+            raise AuthenticationError("malformed passkey response") from exc
+        if not isinstance(resp, dict):
+            raise AuthenticationError("malformed passkey response")
         # credential_id is base64url in the response
         raw_credential_id = resp.get("rawId") or resp.get("id", "")
+        if not isinstance(raw_credential_id, str):
+            raise AuthenticationError("malformed passkey response")
         # Normalise — strip padding
         credential_id_key = raw_credential_id.rstrip("=")
 
@@ -181,14 +195,18 @@ class PasskeyService:
             padding = (4 - len(passkey.public_key) % 4) % 4
             public_key_bytes = base64.urlsafe_b64decode(passkey.public_key + "=" * padding)
 
-            verification = verify_authentication_response(
-                credential=resp,
-                expected_challenge=challenge_bytes,
-                expected_rp_id=self._rp_id,
-                expected_origin=self._origin,
-                credential_public_key=public_key_bytes,
-                credential_current_sign_count=passkey.sign_count,
-            )
+            try:
+                verification = verify_authentication_response(
+                    credential=resp,
+                    expected_challenge=challenge_bytes,
+                    expected_rp_id=self._rp_id,
+                    expected_origin=self._origin,
+                    credential_public_key=public_key_bytes,
+                    credential_current_sign_count=passkey.sign_count,
+                    require_user_verification=True,
+                )
+            except (WebAuthnException, ValueError, KeyError, TypeError) as exc:
+                raise AuthenticationError("passkey authentication failed") from exc
 
             await uow.passkeys.update_sign_count(passkey.credential_id, verification.new_sign_count)
             await uow.audit.record(

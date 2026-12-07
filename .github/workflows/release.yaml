@@ -3,7 +3,9 @@ name: Release
 # On a v* tag: build+push the multi-arch image and Helm chart to GHCR (with SBOM
 # + provenance attestations), then create a GitHub Release that documents every
 # published artifact and its digest, attaching a downloadable SBOM + the chart.
-# The tagged commit has already passed CI on its way to main.
+# The tagged commit has already passed CI on its way to main — and the image job
+# re-verifies that it IS on main. The image job runs in the `release` environment,
+# which requires a manual approval, so a stray tag push cannot publish on its own.
 
 on:
   push:
@@ -14,32 +16,55 @@ on:
         description: "Version to release, without the leading v (e.g. 1.2.3)"
         required: true
 
+# Least privilege by default; each job widens only what it needs.
 permissions:
-  contents: write # create the GitHub Release
-  packages: write # push image + chart to GHCR
+  contents: read
 
 env:
   IMAGE: ghcr.io/house-operator/frigate-lpr
   CHART_DIR: charts/frigate-lpr
   CHART_REGISTRY: oci://ghcr.io/house-operator/charts
   HELM_VERSION: "v3.16.4"
+  # sha256 of the pinned tool tarballs (from the publishers' checksum files).
+  HELM_SHA256: "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179"
   TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
 
 jobs:
   image:
     name: Build + push image (multi-arch)
     runs-on: ubuntu-latest
+    environment: release # manual approval gate (required reviewers)
+    permissions:
+      contents: read
+      packages: write # push the image
+      id-token: write # keyless signing of the provenance attestation
+      attestations: write
     outputs:
       version: ${{ steps.ver.outputs.version }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Resolve version + tags
-        id: ver
+        with:
+          fetch-depth: 0 # needed to verify the release commit is on main
+      - name: Verify the release commit is on main
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.version }}"
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main — refusing to publish a release from it"
+            exit 1
+          fi
+      - name: Resolve version + tags
+        id: ver
+        env:
+          # Untrusted workflow_dispatch input goes through env, never into the script text.
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
           else
             VERSION="${GITHUB_REF_NAME#v}"
           fi
@@ -50,7 +75,7 @@ jobs:
           TAGS="${IMAGE}:${VERSION}"
           # Only move :latest for an actual tag push — never for a manual
           # workflow_dispatch built from an untagged branch HEAD.
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "$EVENT_NAME" = "push" ]; then
             TAGS="${TAGS}"$'\n'"${IMAGE}:latest"
           fi
           {
@@ -66,7 +91,10 @@ jobs:
         run: docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install all
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
       - name: Build + push (with SBOM + provenance attestations)
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -79,11 +107,22 @@ jobs:
           provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Attest image build provenance (signed, pushed to GHCR)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
 
   chart:
     name: Package + push Helm chart
     runs-on: ubuntu-latest
     needs: image
+    permissions:
+      contents: read
+      packages: write # push the chart
+      id-token: write
+      attestations: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -91,21 +130,33 @@ jobs:
       - name: Install helm (pinned)
         run: |
           set -euo pipefail
-          curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar -xz
+          curl -fsSLo helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz
           sudo mv linux-amd64/helm /usr/local/bin/helm
           helm version
       - name: Log in to GHCR (OCI)
-        run: helm registry login ghcr.io -u "${{ github.actor }}" -p "${{ secrets.GITHUB_TOKEN }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        run: echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GH_ACTOR" --password-stdin
       - name: Package + push
         id: push
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.image.outputs.version }}"
           helm package "$CHART_DIR" --version "$VERSION" --app-version "$VERSION" --destination dist
           helm push "dist/frigate-lpr-${VERSION}.tgz" "$CHART_REGISTRY" 2>&1 | tee push.log
           DIGEST=$(grep -oE 'sha256:[a-f0-9]{64}' push.log | head -1)
           echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
           echo "chart digest: ${DIGEST}"
+      - name: Attest chart provenance (signed, pushed to GHCR)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/house-operator/charts/frigate-lpr
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   release:
     name: Create GitHub Release
@@ -120,21 +171,27 @@ jobs:
       - name: Install helm (pinned)
         run: |
           set -euo pipefail
-          curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar -xz
+          curl -fsSLo helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz
           sudo mv linux-amd64/helm /usr/local/bin/helm
       - name: Re-package chart (for the release asset)
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${{ needs.image.outputs.version }}"
           helm package "$CHART_DIR" --version "$VERSION" --app-version "$VERSION" --destination dist
       - name: Generate CycloneDX SBOM of the published image
         env:
           IMG_DIGEST: ${{ needs.image.outputs.digest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin trivy
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_ACTOR" --password-stdin
+          curl -sSfLo trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum -c -
+          sudo tar -xzf trivy.tgz -C /usr/local/bin trivy
           trivy image --quiet --format cyclonedx --output sbom.cdx.json "${IMAGE}@${IMG_DIGEST}"
       - name: Create GitHub Release
         env:
@@ -153,6 +210,8 @@ jobs:
             echo "- pull by digest: \`${IMAGE}@${IMG_DIGEST}\`"
             echo "- SBOM + provenance (mode=max) attestations published alongside the image —"
             echo "  inspect with \`docker buildx imagetools inspect ${IMAGE}:${VERSION}\`"
+            echo "- signed build-provenance attestation — verify with"
+            echo "  \`gh attestation verify oci://${IMAGE}@${IMG_DIGEST} --repo ${GITHUB_REPOSITORY}\`"
             echo ""
             echo "**Helm chart** (OCI)"
             echo "- \`${CHART_REGISTRY#oci://}/frigate-lpr:${VERSION}\`"

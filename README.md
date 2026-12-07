@@ -43,7 +43,7 @@ mypy-strict · import-linter · pytest.
 cp .env.example .env            # then edit secrets (see below)
 make services                   # postgres + redis + mosquitto (dev, host-exposed)
 make dev                        # migrate + run the app on the host (hot reload)
-# open http://localhost:8000  (UI)  ·  http://localhost:8000/api/docs  (API)
+# open http://localhost:8000  (UI)  ·  http://localhost:8000/api/docs  (API; dev only)
 ```
 
 Generate real secrets for `.env`:
@@ -62,13 +62,35 @@ logs and a reset is forced on first login.
 ```bash
 cp .env.example .env            # set POSTGRES_PASSWORD, REDIS_PASSWORD, SECRET_KEY, ENCRYPTION_KEY
 docker compose up --build -d    # app (FastAPI + NiceGUI + ingest + scheduler) + postgres + redis
-# open http://localhost:8000
+# open http://localhost:3001
 ```
 
-Postgres and Redis ports are **not** published to the host (surface
-minimization). Migrations run (advisory-locked) from the app container entrypoint.
+The app port is published on **loopback only** (`APP_BIND`, default `127.0.0.1`) —
+put a TLS-terminating reverse proxy in front, and set `FORWARDED_ALLOW_IPS` to the
+proxy's address so login throttling sees real client IPs. Postgres and Redis ports
+are **not** published to the host (surface minimization); images are pinned by digest. Migrations run (advisory-locked) from the app container entrypoint.
 Then configure MQTT / Frigate / ESPHome in the admin UI (Settings) or via
 `PUT /api/v1/config/*`.
+
+## Security posture (defaults)
+
+- **Passkeys gate privileged actions.** Password-only sessions are read-only; operator/admin
+  actions (garage control, settings, users) need a passkey session
+  (`REQUIRE_PASSKEY_FOR_PRIVILEGED=true`). Sign in with the password, enrol a passkey on the
+  Account page, then sign in with it. Passkeys require user verification; passkeys registered
+  before this was enforced may need re-enrolling.
+- **Server-side sessions** (Redis): revoked on logout and password change; a fresh session id
+  is issued at login — for the UI the whole session cookie, NiceGUI's browser id included, is
+  replaced through a single-use, browser-bound hand-off (`/auth/establish`). Logins are throttled per account+IP, per IP, and per account.
+- **Outbound targets** (MQTT/ESPHome/Frigate) may not be loopback, link-local/metadata,
+  unspecified, multicast or reserved addresses; LAN (RFC1918) is allowed.
+- `/metrics` needs `Authorization: Bearer $METRICS_TOKEN` (404 when unset); `/health/*` are
+  minimal; interactive API docs are off outside dev (`DOCS_ENABLED`).
+- Production refuses to boot with weak/placeholder secrets or database/Redis passwords.
+- Helm: `networkPolicy.enabled` defaults on (restricts app egress to DNS, datastores and the
+  LAN); `httpRoute.hostname` is required; see `values.yaml` for `app.trustedProxies`.
+
+See [SECURITY.md](SECURITY.md) for reporting and release-verification details.
 
 ## Configuration
 

@@ -12,6 +12,7 @@ secrets:
   create: true
   secretKey: "ci-secret-key-ci-secret-key-ci-secret-key-0123456789"
   encryptionKey: "zH8Q2mWv3nJ7kLpR5tYxB1cD4fG6hA9sE0uI2oP8wX="
+  metricsToken: "ci-metrics-token-0123456789abcdef"
 
 postgresql:
   enabled: false

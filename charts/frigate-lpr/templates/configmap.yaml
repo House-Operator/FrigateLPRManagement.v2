@@ -17,6 +17,11 @@ data:
   COOKIE_SECURE: {{ .Values.app.cookieSecure | quote }}
   SESSION_MAX_AGE_SECONDS: {{ .Values.app.sessionMaxAgeSeconds | quote }}
   CORS_ORIGINS: {{ join "," .Values.app.corsOrigins | quote }}
+  REQUIRE_PASSKEY_FOR_PRIVILEGED: {{ .Values.app.auth.requirePasskeyForPrivileged | quote }}
+  DOCS_ENABLED: {{ .Values.app.docsEnabled | quote }}
+  {{- with .Values.app.trustedProxies }}
+  FORWARDED_ALLOW_IPS: {{ join "," . | quote }}
+  {{- end }}
   # Retention
   RETENTION_DAYS: {{ .Values.app.retention.days | quote }}
   RETENTION_PURGE_CRON: {{ .Values.app.retention.purgeCron | quote }}

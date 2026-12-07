@@ -62,4 +62,15 @@
    {{- end }}
 {{- end }}
 
-Health:  GET /health/live (liveness) · GET /health/ready (readiness) · GET /metrics
+Health:  GET /health/live (liveness) · GET /health/ready (readiness)
+Metrics: GET /metrics with "Authorization: Bearer <secrets.metricsToken>" (404 if unset).
+{{- if not .Values.app.trustedProxies }}
+
+⚠  app.trustedProxies is empty: login rate limits see the Gateway's address, not the
+   client's. Set it to the Gateway/proxy pod CIDR(s) so X-Forwarded-For is trusted.
+{{- end }}
+{{- if .Values.app.auth.requirePasskeyForPrivileged }}
+
+Privileged actions need a passkey session: sign in with the password, enrol a passkey
+on the Account page, then sign in with it.
+{{- end }}

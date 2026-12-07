@@ -10,6 +10,8 @@ persisted per client, so a logged-in client keeps its session.
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
@@ -19,6 +21,8 @@ from asgi_lifespan import LifespanManager
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from tests.conftest import require_database_url
+
+from app.domain.values.session import AuthMethod
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -45,6 +49,9 @@ def app_main(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
     # Cookie must NOT be Secure, or httpx won't send it back over plain http.
     monkeypatch.setenv("COOKIE_SECURE", "false")
+    # Existing CRUD tests use a password session; the passkey requirement is exercised
+    # explicitly (and switched on per-test) in the session-security tests below.
+    monkeypatch.setenv("REQUIRE_PASSKEY_FOR_PRIVILEGED", "false")
     monkeypatch.setenv("SNAPSHOT_DIR", os.environ.get("SNAPSHOT_DIR", "/tmp/snapshots"))
 
     # Imported lazily, AFTER env is set, so the module-level app picks it up.
@@ -81,6 +88,8 @@ async def running_app(app_main: ModuleType) -> AsyncIterator[object]:
 
     app = app_main.app
     async with LifespanManager(app):
+        # Rate-limit counters / sessions live in Redis and would leak between tests.
+        await app.state.container.redis.flushdb()
         yield app
 
 
@@ -145,3 +154,216 @@ async def test_admin_login_and_plate_crud(running_app: object) -> None:
         page = listing.json()
         assert page["total"] >= 1
         assert any(item["id"] == plate_id for item in page["items"])
+
+
+# ---------------------------------------------------------------------------
+# Session / auth hardening
+# ---------------------------------------------------------------------------
+async def _login(client: AsyncClient, password: str = ADMIN_PASSWORD) -> object:
+    return await client.post(
+        "/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": password}
+    )
+
+
+async def _login_and_rotate(client: AsyncClient) -> None:
+    """Login and clear the bootstrap must-change flag (so other endpoints open up)."""
+    assert (await _login(client)).status_code == 200  # type: ignore[attr-defined]
+    done = await client.post(
+        "/api/v1/auth/change-password", json={"new_password": NEW_ADMIN_PASSWORD}
+    )
+    assert done.status_code == 200, done.text
+
+
+async def test_password_only_session_is_capped_to_viewer(
+    running_app: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions = running_app.state.container.sessions  # type: ignore[attr-defined]
+    monkeypatch.setattr(sessions, "_require_passkey", True)
+    async with _client(running_app) as client:
+        login = await _login(client)
+        assert login.status_code == 200, login.text  # type: ignore[attr-defined]
+        body = login.json()  # type: ignore[attr-defined]
+        assert body["role"] == "viewer" and body["restricted"] is True
+        assert body["auth_method"] == "password"
+        await client.post("/api/v1/auth/change-password", json={"new_password": NEW_ADMIN_PASSWORD})
+        assert (await client.get("/api/v1/plates")).status_code == 200  # read is fine
+        write = await client.post(
+            "/api/v1/plates", json={"plate_number": "AB123", "owner_name": ""}
+        )
+        assert write.status_code == 403  # operator/admin actions need a passkey session
+        assert (await client.get("/api/v1/users")).status_code == 403
+        assert (await client.post("/api/v1/garage/open")).status_code == 403
+
+
+async def test_logout_revokes_the_session_server_side(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await _login_and_rotate(client)
+        stolen = dict(client.cookies)
+        assert (await client.post("/api/v1/auth/logout")).status_code == 204
+    # Replaying the pre-logout cookie must fail: the record is gone server-side.
+    async with _client(running_app) as thief:
+        thief.cookies.update(stolen)
+        assert (await thief.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_password_change_revokes_other_sessions(running_app: object) -> None:
+    async with _client(running_app) as a, _client(running_app) as b:
+        await _login_and_rotate(a)  # session A (rotated password)
+        assert (await _login(b, NEW_ADMIN_PASSWORD)).status_code == 200  # type: ignore[attr-defined]
+        assert (await b.get("/api/v1/auth/me")).status_code == 200
+        changed = await a.post(
+            "/api/v1/auth/change-password", json={"new_password": "another-strong-pass-789"}
+        )
+        assert changed.status_code == 200
+        assert (await a.get("/api/v1/auth/me")).status_code == 200  # A re-issued
+        assert (await b.get("/api/v1/auth/me")).status_code == 401  # B revoked
+
+
+async def test_login_issues_a_fresh_session_id(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await _login_and_rotate(client)
+        first = dict(client.cookies)
+        assert (await _login(client, NEW_ADMIN_PASSWORD)).status_code == 200  # type: ignore[attr-defined]
+        assert dict(client.cookies) != first  # new id, not the old one re-used
+    async with _client(running_app) as replay:
+        replay.cookies.update(first)
+        assert (await replay.get("/api/v1/auth/me")).status_code == 401  # old id revoked
+
+
+async def test_login_is_throttled_per_account_and_ip(running_app: object) -> None:
+    async with _client(running_app) as client:
+        codes = [(await _login(client, f"wrong-password-{i}")).status_code for i in range(7)]  # type: ignore[attr-defined]
+    assert codes[:5] == [401] * 5  # 5/min per (account, IP)
+    assert codes[5:] == [429, 429]
+
+
+async def test_oversized_login_input_is_rejected(running_app: object) -> None:
+    async with _client(running_app) as client:
+        resp = await client.post(
+            "/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": "x" * 100_000}
+        )
+    assert resp.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Exposure
+# ---------------------------------------------------------------------------
+async def test_metrics_requires_token_and_is_hidden_without_one(
+    running_app: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = running_app.state.container.settings  # type: ignore[attr-defined]
+    async with _client(running_app) as client:
+        monkeypatch.setattr(settings, "metrics_token", "s3cret-metrics-token")
+        assert (await client.get("/metrics")).status_code == 401
+        bad = await client.get("/metrics", headers={"Authorization": "Bearer nope"})
+        assert bad.status_code == 401
+        ok = await client.get("/metrics", headers={"Authorization": "Bearer s3cret-metrics-token"})
+        assert ok.status_code == 200
+
+        monkeypatch.setattr(settings, "metrics_token", None)
+        monkeypatch.setattr(settings, "app_env", "prod")  # no token + prod => endpoint absent
+        assert (await client.get("/metrics")).status_code == 404
+
+
+async def test_public_health_endpoints_leak_nothing(running_app: object) -> None:
+    async with _client(running_app) as client:
+        ready = await client.get("/health/ready")
+        status_ = await client.get("/health/status")
+    assert ready.content == b""  # bodyless: status code only
+    assert set(status_.json()) == {"operational"}  # no version, no component map
+
+
+async def test_security_headers_are_present(running_app: object) -> None:
+    async with _client(running_app) as client:
+        headers = (await client.get("/health/live")).headers
+    for name in (
+        "x-frame-options",
+        "x-content-type-options",
+        "strict-transport-security",
+        "permissions-policy",
+        "cross-origin-opener-policy",
+        "cross-origin-resource-policy",
+    ):
+        assert name in headers, name
+
+
+# ---------------------------------------------------------------------------
+# UI login hand-off: the session cookie (and NiceGUI's browser id) is replaced
+# ---------------------------------------------------------------------------
+def _cookie_payload(client: AsyncClient) -> dict[str, object]:
+    raw = client.cookies.get("session")
+    assert raw, "no session cookie"
+    return json.loads(base64.b64decode(raw.split(".")[0]))  # type: ignore[no-any-return]
+
+
+async def _ticket_for(app: object, browser_id: str) -> str:
+    container = app.state.container  # type: ignore[attr-defined]
+    user = await container.auth.authenticate(ADMIN_EMAIL, ADMIN_PASSWORD)
+    sid = await container.sessions.start(user, AuthMethod.PASSWORD)
+    return await container.sessions.issue_handoff(sid, browser_id)
+
+
+async def test_ui_handoff_replaces_cookie_and_browser_id(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")  # what a visitor (or a cookie-planting attacker) starts with
+        planted_id = _cookie_payload(client)["id"]
+        assert isinstance(planted_id, str)
+        ticket = await _ticket_for(running_app, planted_id)
+
+        done = await client.get("/auth/establish", params={"t": ticket, "next": "/"})
+        assert done.status_code == 303 and done.headers["location"] == "/"
+        assert "sid" in _cookie_payload(client)
+        assert "id" not in _cookie_payload(client)  # old browser id dropped
+        assert (await client.get("/api/v1/auth/me")).status_code == 200  # session is live
+
+        await client.get("/login")  # next NiceGUI request mints a fresh browser id
+        assert _cookie_payload(client)["id"] != planted_id
+        assert "sid" in _cookie_payload(client)  # ...and the session survives it
+
+
+async def test_ui_handoff_ticket_is_single_use(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(client)["id"]))
+        assert (await client.get("/auth/establish", params={"t": ticket})).headers[
+            "location"
+        ] == "/"
+        async with _client(running_app) as replay:
+            await replay.get("/login")
+            again = await replay.get("/auth/establish", params={"t": ticket})
+            assert again.headers["location"] == "/login"
+            assert "sid" not in _cookie_payload(replay)
+
+
+async def test_ui_handoff_ticket_is_bound_to_the_issuing_browser(running_app: object) -> None:
+    async with _client(running_app) as victim, _client(running_app) as attacker:
+        await attacker.get("/login")
+        await victim.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(attacker)["id"]))
+        # The attacker's ticket, replayed from the victim's browser, must not log it in.
+        forced = await victim.get("/auth/establish", params={"t": ticket})
+        assert forced.headers["location"] == "/login"
+        assert "sid" not in _cookie_payload(victim)
+        assert (await victim.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_ui_handoff_does_not_redirect_off_site(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(client)["id"]))
+        done = await client.get(
+            "/auth/establish", params={"t": ticket, "next": "https://evil.example/"}
+        )
+        assert done.headers["location"] == "/"
+
+
+async def test_ui_logout_clear_drops_the_session_cookie(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await client.get("/login")
+        ticket = await _ticket_for(running_app, str(_cookie_payload(client)["id"]))
+        await client.get("/auth/establish", params={"t": ticket})
+        assert "sid" in _cookie_payload(client)
+        cleared = await client.get("/auth/clear", params={"next": "/login"})
+        assert cleared.headers["location"] == "/login"
+        assert client.cookies.get("session") is None  # emptied session => cookie deleted
+        assert (await client.get("/api/v1/auth/me")).status_code == 401

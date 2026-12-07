@@ -1,9 +1,10 @@
 # FrigateLPRManagement v2 — production-ish single-host stack.
 # One `app` process (FastAPI + NiceGUI UI + ingest + scheduler) + postgres + redis.
+# Images are pinned by digest (refreshed by Dependabot).
 # DB/Redis ports are NOT published to the host (surface minimization, v1 gap).
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
       POSTGRES_USER: lpr
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -18,12 +19,22 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:7-alpine
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}"]
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    user: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    # The password goes into a config file in /tmp, never onto the process command line.
+    command:
+      - sh
+      - -c
+      - |
+        umask 077
+        printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -50,7 +61,9 @@ services:
     volumes:
       - snapshot_data:/data/snapshots
     ports:
-      - "3001:8000"
+      # Loopback by default: put a TLS-terminating reverse proxy in front. Set
+      # APP_BIND=0.0.0.0 (or a LAN IP) only if you deliberately expose it.
+      - "${APP_BIND:-127.0.0.1}:3001:8000"
     restart: unless-stopped
 
 volumes:

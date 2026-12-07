@@ -1,9 +1,8 @@
 """NiceGUI UI — Python-only pages mounted on the FastAPI app.
 
-Auth state lives in NiceGUI's server-side per-user storage (``app.storage.user``)
-keyed by a signed httpOnly cookie — no credential is stored in the browser
-(v1 localStorage gap closed). Pages call domain services from the Container;
-they never import infrastructure.
+Auth state is an opaque server-side session id in the signed httpOnly session cookie
+(see ``app.interfaces.ui.auth``) — no credential is stored in the browser. Pages call
+domain services from the Container; they never import infrastructure.
 """
 
 from __future__ import annotations
@@ -20,6 +19,14 @@ from app.domain.models.user import User
 from app.domain.values.enums import Role
 from app.domain.values.plate_transfer import MAX_IMPORT_BYTES, FrigateSyncReport, SyncStatus
 from app.domain.values.results import AuthenticationError, DomainError
+from app.domain.values.session import AuthMethod
+from app.interfaces.ui.auth import (
+    LOGOUT_URL,
+    begin_session,
+    client_ip,
+    current_session,
+    end_session,
+)
 from app.interfaces.ui.pages.settings import register_settings_page
 
 # ---------------------------------------------------------------------------
@@ -85,14 +92,8 @@ def _container() -> Container:
 
 
 async def _current_user() -> User | None:
-    uid = app.storage.user.get("uid")
-    if not uid:
-        return None
-    user = await _container().auth.load_user(int(uid))
-    if user is None or not user.is_active:
-        app.storage.user.clear()
-        return None
-    return user
+    resolved = await current_session()
+    return resolved.user if resolved else None
 
 
 async def _guard(required: Role = Role.VIEWER) -> User | None:
@@ -100,7 +101,7 @@ async def _guard(required: Role = Role.VIEWER) -> User | None:
     if user is None:
         ui.navigate.to("/login")
         return None
-    if app.storage.user.get("must_change"):
+    if user.must_change_password:
         ui.navigate.to("/change-password")
         return None
     if not user.role.satisfies(required):
@@ -111,6 +112,13 @@ async def _guard(required: Role = Role.VIEWER) -> User | None:
 
 
 def _layout(title: str, user: User) -> None:
+    if app.storage.client.get("restricted"):
+        with ui.row().classes("w-full bg-amber-100 text-amber-900 px-4 py-2 items-center gap-2"):
+            ui.icon("lock")
+            ui.label(
+                "Password-only session: read-only. Sign in with a passkey for garage control "
+                "and administration — add one on the Account page."
+            )
     with ui.header().classes("items-center justify-between"):
         ui.label(f"Frigate LPR — {title}").classes("text-lg font-bold")
         with ui.row().classes("items-center gap-2"):
@@ -134,15 +142,11 @@ def _layout(title: str, user: User) -> None:
             ui.button("Logout", on_click=_logout).props("flat color=white")
 
 
-def _logout() -> None:
-    uid = app.storage.user.get("uid")
-    app.storage.user.clear()
+async def _logout() -> None:
+    uid = await end_session()
     if uid:
-        import asyncio  # noqa: PLC0415
-
-        task = asyncio.create_task(_container().auth.record_logout(int(uid)))
-        task.add_done_callback(lambda _: None)
-    ui.navigate.to("/login")
+        await _container().auth.record_logout(uid)
+    ui.navigate.to(LOGOUT_URL)
 
 
 class _LabelEditor:
@@ -228,31 +232,28 @@ def register_pages() -> None:
                 )
 
                 async def do_login() -> None:
-                    s = container.settings
-                    client_key = str(app.storage.browser.get("id", "ui"))
-                    allowed = await container.rate_limiter.allow(
-                        f"login:ui:{client_key}", s.rate_limit_login_per_minute, 60
-                    ) and await container.rate_limiter.allow(
-                        f"login:acct:{email.value.strip().lower()}",
-                        s.rate_limit_login_per_minute,
-                        60,
-                    )
-                    if not allowed:
-                        ui.notify("Too many login attempts — try again shortly", type="negative")
+                    ip = client_ip()
+                    if not await container.login_throttle.allow_password_attempt(
+                        ip, email.value or ""
+                    ):
+                        ui.notify("Too many login attempts — try again later", type="negative")
                         return
                     try:
-                        user = await container.auth.authenticate(email.value, password.value)
+                        user = await container.auth.authenticate(
+                            email.value or "", password.value or "", client_ip=ip
+                        )
+                        target = await begin_session(
+                            user,
+                            AuthMethod.PASSWORD,
+                            next_path="/change-password" if user.must_change_password else "/",
+                        )
                     except AuthenticationError:
                         ui.notify("Invalid credentials", type="negative")
                         return
-                    app.storage.user.update(
-                        {
-                            "uid": user.id,
-                            "role": user.role.value,
-                            "must_change": user.must_change_password,
-                        }
-                    )
-                    ui.navigate.to("/change-password" if user.must_change_password else "/")
+                    except DomainError:
+                        ui.notify("Sign-in is temporarily unavailable", type="negative")
+                        return
+                    ui.navigate.to(target)
 
                 email.on("keydown.enter", do_login)
                 password.on("keydown.enter", do_login)
@@ -279,6 +280,11 @@ def register_pages() -> None:
             _pw_form.set_visibility(True)
 
         async def _run_passkey_auth() -> None:
+            if not await container.login_throttle.allow_passkey_begin(
+                client_ip(), container.settings.rate_limit_passkey_begin_per_minute
+            ):
+                _show_pw_form()
+                return
             try:
                 options_json, session_key = await container.passkeys.begin_authentication()
             except Exception:
@@ -304,18 +310,16 @@ def register_pages() -> None:
                 user = await container.passkeys.complete_authentication(
                     session_key, json.dumps(data)
                 )
-            except AuthenticationError:
+                target = await begin_session(
+                    user,
+                    AuthMethod.PASSKEY,
+                    next_path="/change-password" if user.must_change_password else "/",
+                )
+            except DomainError:
                 ui.notify("Passkey authentication failed", type="negative")
                 _show_pw_form()
                 return
-            app.storage.user.update(
-                {
-                    "uid": user.id,
-                    "role": user.role.value,
-                    "must_change": user.must_change_password,
-                }
-            )
-            ui.navigate.to("/change-password" if user.must_change_password else "/")
+            ui.navigate.to(target)
 
         # Auto-attempt passkey on every page load.
         await _run_passkey_auth()
@@ -331,14 +335,20 @@ def register_pages() -> None:
             pw = ui.input("New password", password=True).classes("w-full")
 
             async def do_change() -> None:
+                container = _container()
                 try:
-                    await _container().auth.change_password(user.id, pw.value)
+                    resolved = await current_session()
+                    method = resolved.method if resolved else AuthMethod.PASSWORD
+                    await container.auth.change_password(user.id, pw.value)
+                    # Revoke every session of this user (a stolen one included), then
+                    # re-issue this browser's session under a fresh id.
+                    await container.sessions.end_all(user.id)
+                    target = await begin_session(user, method)
                 except DomainError as exc:
                     ui.notify(str(exc), type="negative")
                     return
-                app.storage.user["must_change"] = False
                 ui.notify("Password updated", type="positive")
-                ui.navigate.to("/")
+                ui.navigate.to(target)
 
             pw.on("keydown.enter", do_change)
             ui.button("Update", on_click=do_change).classes("w-full")
@@ -762,13 +772,29 @@ def register_pages() -> None:
         device_name_inp = ui.input(
             "Device name (optional)", placeholder="e.g. MacBook Touch ID"
         ).classes("w-full max-w-lg")
+        confirm_pw = ui.input(
+            "Current password (required to add a passkey)",
+            password=True,
+            password_toggle_button=True,
+        ).classes("w-full max-w-lg")
 
         async def do_register() -> None:
+            ip = client_ip()
+            # Re-authenticate: a hijacked session alone must not be able to plant a passkey.
+            if not await container.login_throttle.allow_password_attempt(ip, user.email):
+                ui.notify("Too many attempts — try again later", type="negative")
+                return
+            try:
+                await container.auth.reauthenticate(user.id, confirm_pw.value or "", client_ip=ip)
+            except AuthenticationError:
+                ui.notify("Current password is incorrect", type="negative")
+                return
+            confirm_pw.value = ""
             ui.notify("Starting passkey registration…", type="info", timeout=3000)
             try:
                 options_json = await container.passkeys.begin_registration(user)
-            except Exception as exc:
-                ui.notify(f"Could not start registration: {exc}", type="negative", timeout=10000)
+            except Exception:
+                ui.notify("Could not start registration", type="negative", timeout=10000)
                 return
             ui.notify(
                 "Waiting for authenticator (Touch ID / Face ID / key)…",
@@ -802,8 +828,8 @@ def register_pages() -> None:
                 await container.passkeys.complete_registration(
                     user, response_json, device_name=device_name_inp.value.strip()
                 )
-            except Exception as exc:
-                ui.notify(str(exc), type="negative", timeout=8000)
+            except DomainError:
+                ui.notify("Passkey could not be verified", type="negative", timeout=8000)
                 return
             device_name_inp.value = ""
             ui.notify("Passkey registered!", type="positive")

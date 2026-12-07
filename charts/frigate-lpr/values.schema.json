@@ -5,63 +5,128 @@
   "properties": {
     "topology": {
       "type": "string",
-      "enum": ["monolith", "split"]
+      "enum": [
+        "monolith",
+        "split"
+      ]
     },
-    "webReplicas": { "type": "integer", "minimum": 1 },
+    "webReplicas": {
+      "type": "integer",
+      "minimum": 1
+    },
     "image": {
       "type": "object",
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "digest": { "type": "string" },
-        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
       },
-      "required": ["repository"]
+      "required": [
+        "repository"
+      ]
     },
     "persistence": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
+        "enabled": {
+          "type": "boolean"
+        },
         "accessMode": {
           "type": "string",
-          "enum": ["ReadWriteOnce", "ReadWriteMany", "ReadWriteOncePod"]
+          "enum": [
+            "ReadWriteOnce",
+            "ReadWriteMany",
+            "ReadWriteOncePod"
+          ]
         },
-        "size": { "type": "string", "minLength": 1 },
-        "storageClass": { "type": "string" },
-        "existingClaim": { "type": "string" },
-        "retainOnDelete": { "type": "boolean" }
+        "size": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storageClass": {
+          "type": "string"
+        },
+        "existingClaim": {
+          "type": "string"
+        },
+        "retainOnDelete": {
+          "type": "boolean"
+        }
       }
     },
     "secrets": {
       "type": "object",
       "properties": {
-        "create": { "type": "boolean" },
-        "existingSecret": { "type": "string" },
-        "secretKey": { "type": "string" },
-        "encryptionKey": { "type": "string" },
-        "adminPassword": { "type": "string" }
+        "create": {
+          "type": "boolean"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "secretKey": {
+          "type": "string"
+        },
+        "encryptionKey": {
+          "type": "string"
+        },
+        "adminPassword": {
+          "type": "string"
+        },
+        "metricsToken": {
+          "type": "string"
+        }
       }
     },
     "migrations": {
       "type": "object",
       "properties": {
-        "runInHook": { "type": "boolean" },
-        "backoffLimit": { "type": "integer", "minimum": 0 }
+        "runInHook": {
+          "type": "boolean"
+        },
+        "backoffLimit": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "httpRoute": {
       "type": "object",
       "properties": {
-        "enabled": { "type": "boolean" },
-        "hostname": { "type": "string" },
+        "enabled": {
+          "type": "boolean"
+        },
+        "hostname": {
+          "type": "string"
+        },
         "parentRefs": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "name": { "type": "string" },
-              "namespace": { "type": "string" },
-              "sectionName": { "type": "string" }
+              "name": {
+                "type": "string"
+              },
+              "namespace": {
+                "type": "string"
+              },
+              "sectionName": {
+                "type": "string"
+              }
             }
           }
         }
@@ -70,23 +135,114 @@
     "app": {
       "type": "object",
       "properties": {
-        "env": { "type": "string", "enum": ["dev", "prod"] },
-        "cookieSecure": { "type": "boolean" },
+        "env": {
+          "type": "string",
+          "enum": [
+            "dev",
+            "prod"
+          ]
+        },
+        "cookieSecure": {
+          "type": "boolean"
+        },
         "frigate": {
           "type": "object",
           "properties": {
-            "syncOnStartup": { "type": "boolean" },
-            "configSaveOption": { "type": "string", "enum": ["saveonly", "restart"] }
+            "syncOnStartup": {
+              "type": "boolean"
+            },
+            "configSaveOption": {
+              "type": "string",
+              "enum": [
+                "saveonly",
+                "restart"
+              ]
+            }
           }
         },
         "garage": {
           "type": "object",
           "properties": {
-            "cooldownFailMode": { "type": "string", "enum": ["closed", "open"] }
+            "cooldownFailMode": {
+              "type": "string",
+              "enum": [
+                "closed",
+                "open"
+              ]
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "requirePasskeyForPrivileged": {
+              "type": "boolean"
+            }
+          }
+        },
+        "docsEnabled": {
+          "type": "boolean"
+        },
+        "trustedProxies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "ingressFrom": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "lanCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "esphomeCIDR": {
+          "type": "string"
+        },
+        "mqttCIDR": {
+          "type": "string"
+        },
+        "extraEgressCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "frigatePorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "externalDatastoreCIDRs": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       }
     }
   },
-  "required": ["topology", "image", "persistence", "secrets", "httpRoute"]
+  "required": [
+    "topology",
+    "image",
+    "persistence",
+    "secrets",
+    "httpRoute"
+  ]
 }

@@ -19,9 +19,9 @@ from app.domain.values.results import (
     ProtectedAdminError,
     RateLimited,
 )
+from app.domain.values.session import ResolvedSession
 
-SESSION_UID = "uid"
-SESSION_MUST_CHANGE = "must_change"
+SESSION_ID = "sid"  # the ONLY thing the cookie carries: an opaque server-side session id
 
 # Endpoints an authenticated user may still reach while a password change is
 # pending — everything else is blocked until they rotate (v1-review C7).
@@ -38,19 +38,30 @@ def get_container(request: Request) -> Container:
     return request.app.state.container  # type: ignore[no-any-return]
 
 
-async def get_current_user(
+def client_ip(request: Request) -> str:
+    """Client address as resolved by uvicorn (honours FORWARDED_ALLOW_IPS)."""
+    return request.client.host if request.client else "unknown"
+
+
+async def get_resolved_session(
     request: Request, container: Annotated[Container, Depends(get_container)]
-) -> User:
-    uid = request.session.get(SESSION_UID)
-    if not uid:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
-    user = await container.auth.load_user(int(uid))
-    if user is None or not user.is_active:
+) -> ResolvedSession:
+    sid = request.session.get(SESSION_ID)
+    resolved = await container.sessions.resolve(sid if isinstance(sid, str) else None)
+    if resolved is None:
         request.session.clear()
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session invalid")
-    if user.must_change_password and request.url.path not in _MUST_CHANGE_ALLOWED:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
+    if resolved.user.must_change_password and request.url.path not in _MUST_CHANGE_ALLOWED:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "password change required")
-    return user
+    return resolved
+
+
+CurrentSession = Annotated[ResolvedSession, Depends(get_resolved_session)]
+
+
+async def get_current_user(session: CurrentSession) -> User:
+    """The *effective* user: privileged roles are capped on password-only sessions."""
+    return session.user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]

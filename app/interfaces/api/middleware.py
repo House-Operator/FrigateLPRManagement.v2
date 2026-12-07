@@ -24,6 +24,14 @@ _SECURITY_HEADERS = {
         "connect-src 'self' ws: wss:; font-src 'self' data:"
     ),
     "Strict-Transport-Security": "max-age=63072000; includeSubDomains",
+    "Permissions-Policy": (
+        "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), "
+        "microphone=(), payment=(), usb=(), publickey-credentials-get=(self), "
+        "publickey-credentials-create=(self)"
+    ),
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Permitted-Cross-Domain-Policies": "none",
 }
 
 

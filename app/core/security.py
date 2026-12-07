@@ -7,6 +7,8 @@ provided only for an optional machine API.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import time
 from typing import Any
 
@@ -18,6 +20,13 @@ _hasher = PasswordHasher()
 
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 128
+MAX_EMAIL_LENGTH = 254  # RFC 5321 path limit
+
+
+def derive_key(secret: str, purpose: str) -> str:
+    """Purpose-bound subkey of ``secret`` (HMAC-SHA256), so one master key never signs
+    two different things (e.g. the API session cookie vs NiceGUI's storage)."""
+    return hmac.new(secret.encode(), f"frigate-lpr:{purpose}".encode(), hashlib.sha256).hexdigest()
 
 
 class WeakPasswordError(ValueError):
