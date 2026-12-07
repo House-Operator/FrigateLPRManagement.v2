@@ -37,11 +37,62 @@ queue_depth = Gauge(
 )
 command_latency = Histogram(
     "lpr_door_command_seconds",
-    "Latency of a full garage open command",
+    "Time from issuing a garage open command until motion is confirmed (or it fails)",
+    ["source"],
+    buckets=(0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60),
     registry=REGISTRY,
 )
 dead_letters = Counter(
     "lpr_dead_letters_total", "Tasks routed to the dead-letter path", registry=REGISTRY
+)
+
+# --- Recognitions: which plates / labels were seen --------------------------------------
+# Cardinality is bounded on purpose: the ``plate`` label only ever carries REGISTERED plates
+# (rows in the database); anything else is counted under result="unknown" with no plate.
+recognitions = Counter(
+    "lpr_recognitions_total",
+    "Recognitions that passed the event filter, by how they resolved "
+    "(plate_match | label_match | unknown)",
+    ["result"],
+    registry=REGISTRY,
+)
+plate_recognitions = Counter(
+    "lpr_plate_recognitions_total",
+    "Recognitions that resolved to a registered plate",
+    ["plate", "via"],
+    registry=REGISTRY,
+)
+label_recognitions = Counter(
+    "lpr_label_recognitions_total",
+    "Recognitions that resolved to a registered plate, per label of that plate",
+    ["label"],
+    registry=REGISTRY,
+)
+plate_last_seen = Gauge(
+    "lpr_plate_last_seen_timestamp_seconds",
+    "Unix time a registered plate was last recognised",
+    ["plate"],
+    registry=REGISTRY,
+)
+
+# --- HTTP (API + UI pages) ---------------------------------------------------------------
+# ``route`` is the matched route TEMPLATE (e.g. /api/v1/plates/{plate_id}), never the raw
+# path, so cardinality stays bounded; anything unmatched collapses into "unmatched".
+http_requests = Counter(
+    "lpr_http_requests_total",
+    "HTTP requests handled",
+    ["method", "route", "status"],
+    registry=REGISTRY,
+)
+http_request_duration = Histogram(
+    "lpr_http_request_duration_seconds",
+    "HTTP request duration (time to the final response byte)",
+    ["method", "route"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+    registry=REGISTRY,
+)
+http_in_progress = Gauge(
+    "lpr_http_requests_in_progress", "HTTP requests currently being handled", registry=REGISTRY
 )
 
 

@@ -367,3 +367,27 @@ async def test_ui_logout_clear_drops_the_session_cookie(running_app: object) -> 
         assert cleared.headers["location"] == "/login"
         assert client.cookies.get("session") is None  # emptied session => cookie deleted
         assert (await client.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_http_metrics_use_route_templates_in_the_real_app(
+    running_app: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The middleware must see FastAPI/NiceGUI route templates (not raw paths, not 'unmatched')."""
+    settings = running_app.state.container.settings  # type: ignore[attr-defined]
+    monkeypatch.setattr(settings, "metrics_token", "s3cret-metrics-token")
+    async with _client(running_app) as client:
+        assert (await client.get("/api/v1/auth/me")).status_code == 401
+        assert (await client.get("/api/v1/plates/12345")).status_code == 401
+        assert (await client.get("/login")).status_code == 200
+        assert (await client.get("/definitely/not/a/route")).status_code == 404
+        scraped = await client.get(
+            "/metrics", headers={"Authorization": "Bearer s3cret-metrics-token"}
+        )
+    body = scraped.text
+    assert 'route="/api/v1/auth/me"' in body
+    assert 'route="/api/v1/plates/{plate_id}"' in body
+    assert 'route="/login"' in body
+    assert 'route="unmatched"' in body
+    assert "/api/v1/plates/12345" not in body  # raw path never becomes a label
+    assert "lpr_door_command_seconds" in body
+    assert "lpr_plate_last_seen_timestamp_seconds" in body or "lpr_recognitions_total" in body

@@ -133,6 +133,44 @@ changes (e.g. with [Reloader](https://github.com/stakater/Reloader) via `podAnno
 The same mechanism works outside Kubernetes: set `SECRETS_DIR` to any directory of
 `<SETTING_NAME>` files (Docker/Swarm secrets). Real environment variables still win.
 
+## Observability
+
+`GET /metrics` (bearer token — see `METRICS_TOKEN`) exposes Prometheus metrics:
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `lpr_events_ingested_total`, `lpr_events_dropped_total{reason}`, `lpr_events_malformed_total` | | Frigate events accepted / filtered out / unparseable |
+| `lpr_recognitions_total` | `result` = `plate_match`, `label_match`, `unknown` | How each accepted recognition resolved |
+| `lpr_plate_recognitions_total` | `plate`, `via` = `text`/`label` | Recognitions of a **registered** plate |
+| `lpr_label_recognitions_total` | `label` | Same, per label of the matched plate (a plate with 2 labels counts once in each) |
+| `lpr_plate_last_seen_timestamp_seconds` | `plate` | When a registered plate was last recognised |
+| `lpr_door_commands_total` | `source`, `outcome` | Garage commands |
+| `lpr_door_command_seconds` | `source` | Open-command latency (issue → motion confirmed / failed) |
+| `lpr_recovery_reopens_total`, `lpr_dead_letters_total`, `lpr_ingest_queue_depth` | | Door stall recovery, dead-lettered tasks, queue backlog |
+| `lpr_http_requests_total` | `method`, `route`, `status` | API + UI page requests (route = template, e.g. `/api/v1/plates/{plate_id}`) |
+| `lpr_http_request_duration_seconds` | `method`, `route` | Request latency histogram |
+| `lpr_http_requests_in_progress` | | In-flight requests |
+
+Privacy / cardinality: the `plate` label only ever carries plates that are **registered** in the
+database (so the series count is bounded by it); unregistered plate text is never exported.
+`/metrics` and `/health/*` requests are not counted. The metrics are per process, so with
+`topology: split` the ingest-side metrics are not yet scraped (only the web pods are).
+
+Helm (both opt-in):
+
+```yaml
+serviceMonitor: {enabled: true}           # needs secrets.metricsToken
+grafanaDashboard: {enabled: true}         # ConfigMap for the Grafana sidecar (label grafana_dashboard=1)
+prometheusRule:
+  enabled: true
+  labels: {release: kube-prometheus-stack}   # whatever your Prometheus selects on
+```
+
+The dashboard (`charts/frigate-lpr/dashboards/frigate-lpr.json`) has a datasource and
+namespace selector and covers plates/labels, the ingest pipeline, the garage and HTTP. The
+rules alert on missing metrics, dead letters, failing door commands, door stalls, queue backlog,
+malformed events, HTTP 5xx rate and p95 latency (plus an optional "no events" rule).
+
 ## Configuration
 
 All app/DB/Redis/auth/tuning settings come from the environment
