@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 
@@ -72,14 +73,26 @@ def test_missing_known_plates_is_case_insensitive_and_deduped() -> None:
 
 # -- YAML-preserving client --------------------------------------------------
 class _FakeFrigate:
-    def __init__(self, text: str, *, as_json: bool = False, save_status: int = 200) -> None:
+    def __init__(
+        self,
+        text: str,
+        *,
+        as_json: bool = False,
+        json_as_plain: bool = False,
+        save_status: int = 200,
+    ) -> None:
         self.text = text
         self.as_json = as_json
+        self.json_as_plain = json_as_plain  # JSON-encoded string, but Content-Type: text/plain
         self.save_status = save_status
         self.saves: list[tuple[str, str]] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/config/raw":
+            if self.json_as_plain:
+                return httpx.Response(
+                    200, content=json.dumps(self.text), headers={"content-type": "text/plain"}
+                )
             if self.as_json:
                 return httpx.Response(200, json=self.text)
             return httpx.Response(200, text=self.text)
@@ -103,9 +116,9 @@ def _load(text: str) -> dict[str, object]:
     return YAML(typ="safe").load(io.StringIO(text))  # type: ignore[no-any-return]
 
 
-@pytest.mark.parametrize("as_json", [False, True])
-async def test_add_preserves_everything_else(as_json: bool) -> None:
-    fr = _FakeFrigate(CONFIG, as_json=as_json)
+@pytest.mark.parametrize("mode", ["plain", "json", "json_as_plain"])
+async def test_add_preserves_everything_else(mode: str) -> None:
+    fr = _FakeFrigate(CONFIG, as_json=mode == "json", json_as_plain=mode == "json_as_plain")
     n = await _client(fr, save_option="restart").add(
         {"wife'scar": ["ABC1234", "NEW1"], "bmwx1": ["CB8789PE"]}
     )
@@ -415,3 +428,35 @@ async def test_json_import_survives_frigate_failure_and_can_skip_it(
         admin, _json({"plate_number": "AB3"})
     )
     assert unconfigured.frigate is not None and unconfigured.frigate.status is SyncStatus.SKIPPED
+
+
+async def test_read_decodes_a_json_encoded_body_served_as_text_plain() -> None:
+    """Regression: Frigate served the YAML JSON-encoded with a non-JSON Content-Type, which
+    parsed as one big string and failed with 'not a YAML mapping' on every sync."""
+    fr = _FakeFrigate(CONFIG, json_as_plain=True)
+    assert (await _client(fr).read())["Wife'sCar"] == ("ABC-1234", "^REGEX[0-9]+$")
+
+
+@pytest.mark.parametrize(
+    ("body", "expect"),
+    [
+        ("", "NoneType"),  # empty body
+        ("just some words", "str"),  # not a mapping
+        ("- a\n- b\n", "CommentedSeq"),  # a list
+    ],
+)
+async def test_non_mapping_config_error_names_the_shape_but_not_the_content(
+    body: str, expect: str
+) -> None:
+    fr = _FakeFrigate(body)
+    with pytest.raises(FrigateSyncError) as exc:
+        await _client(fr).read()
+    msg = str(exc.value)
+    assert "not a YAML mapping" in msg and expect in msg
+    assert body.strip() not in msg or body == ""  # never echoes config content
+
+
+async def test_quote_prefixed_non_json_is_left_to_the_yaml_parser() -> None:
+    fr = _FakeFrigate('"unterminated: [')
+    with pytest.raises(FrigateSyncError):
+        await _client(fr).read()
