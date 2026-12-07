@@ -17,7 +17,8 @@ topology: monolith
 
 image:
   repository: ghcr.io/house-operator/frigate-lpr
-  # Empty tag => Chart.appVersion. A digest, when set, overrides the tag.
+  # Empty tag => Chart.appVersion (stamped by the release; a source checkout must set a tag).
+  # A digest, when set, overrides the tag.
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent

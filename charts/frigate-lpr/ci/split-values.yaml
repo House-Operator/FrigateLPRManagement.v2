@@ -58,3 +58,6 @@ prometheusRule:
     release: kube-prometheus-stack
   noEvents:
     enabled: true
+
+image:
+  tag: "0.0.0-ci"

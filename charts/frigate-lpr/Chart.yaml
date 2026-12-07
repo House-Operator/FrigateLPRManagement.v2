@@ -5,9 +5,12 @@ description: >-
   (FastAPI + NiceGUI, PostgreSQL, Redis). Monolith by default; optional
   split web/ingest topology.
 type: application
-# Chart version — bump on chart changes. appVersion tracks the app image tag.
-version: 0.0.6
-appVersion: "0.0.6"
+# PLACEHOLDER versions. The release workflow stamps the real ones from the git tag
+# (`helm package --version X --app-version X`), so there is nothing to bump here and
+# nothing to drift. Installing straight from a checkout therefore needs an explicit
+# image.tag (or image.digest) — the chart refuses to guess one.
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
 home: https://github.com/House-Operator/FrigateLPRManagement.v2
 sources:
   - https://github.com/House-Operator/FrigateLPRManagement.v2
