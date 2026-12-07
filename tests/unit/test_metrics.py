@@ -21,7 +21,6 @@ from tests.fakes import (
 
 import app.domain.services.garage_controller as gc_module
 from app.core.observability import REGISTRY, plate_metrics
-from app.domain.services.garage_controller import GarageController
 from app.domain.services.ingest import IngestRecognition
 from app.domain.services.plate_resolver import PlateResolver
 from app.domain.services.recognition_recorder import RecognitionRecorder
@@ -302,7 +301,7 @@ async def test_open_command_latency_is_recorded(
     monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
 ) -> None:
     monkeypatch.setattr(gc_module, "_POLL_INTERVAL_S", 0.0)
-    controller = GarageController(
+    controller = gc_module.GarageController(
         cover=FakeCover([DoorSnapshot(DoorState.OPEN, 100, True)]),
         cooldown=FakeCooldown(),
         tuning=tuning,
