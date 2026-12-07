@@ -1,4 +1,5 @@
 {{- if .Values.migrations.runInHook }}
+{{- $migrateSecret := ternary (printf "%s-migrate" (include "frigate-lpr.fullname" .)) .Values.secrets.existingSecret (.Values.secrets.create | default false) }}
 {{- /* Ensure the ServiceAccount exists before the Job pod is scheduled.
      Weight -20 < Job weight -5. hook-delete-policy keeps it on success so the
      main resource sync can reconcile it as a regular non-hook resource. */ -}}
@@ -74,15 +75,32 @@ spec:
           env:
             - name: APP_ENV
               value: {{ .Values.app.env | quote }}
+            {{- if eq .Values.secrets.delivery "files" }}
+            - name: SECRETS_DIR
+              value: {{ .Values.secrets.mountPath | quote }}
+            {{- end }}
+          {{- if ne .Values.secrets.delivery "files" }}
           envFrom:
             - secretRef:
-                name: {{ if .Values.secrets.create }}{{ include "frigate-lpr.fullname" . }}-migrate{{ else }}{{ .Values.secrets.existingSecret }}{{ end }}
+                name: {{ $migrateSecret }}
+          {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if eq .Values.secrets.delivery "files" }}
+            - name: app-secrets
+              mountPath: {{ .Values.secrets.mountPath }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if eq .Values.secrets.delivery "files" }}
+        - name: app-secrets
+          secret:
+            secretName: {{ $migrateSecret }}
+            defaultMode: 0440
+        {{- end }}
 {{- end }}

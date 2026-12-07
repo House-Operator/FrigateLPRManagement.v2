@@ -92,6 +92,47 @@ Then configure MQTT / Frigate / ESPHome in the admin UI (Settings) or via
 
 See [SECURITY.md](SECURITY.md) for reporting and release-verification details.
 
+## Secrets with SealedSecrets / External Secrets (mounted, not env)
+
+Let a controller produce the Kubernetes Secret and have the chart mount it as files, so no
+secret value is rendered by Helm or injected as an environment variable:
+
+```yaml
+# values.yaml
+secrets:
+  create: false
+  existingSecret: lpr-secrets
+  delivery: files            # mounted read-only at /run/secrets/lpr (secrets.mountPath)
+```
+
+The Secret must hold these keys (the file names the app reads):
+
+| Key | Required | Notes |
+|---|---|---|
+| `SECRET_KEY` | yes | ≥ 32 bytes of entropy (cookie signing) |
+| `ENCRYPTION_KEY` | yes | Fernet key (or comma-separated list for rotation) |
+| `DATABASE_URL` | yes | `postgresql+asyncpg://user:password@host:5432/db` |
+| `REDIS_URL` | yes | `redis://:password@host:6379/0` |
+| `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | bundled datastores only | must match the passwords inside the URLs |
+| `ADMIN_PASSWORD`, `METRICS_TOKEN` | optional | `METRICS_TOKEN` is required when `serviceMonitor.enabled` |
+
+Create the SealedSecret (its name and namespace must match the release):
+
+```bash
+kubectl create secret generic lpr-secrets -n lpr --dry-run=client -o yaml \
+  --from-literal=SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+  --from-literal=ENCRYPTION_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" \
+  --from-literal=POSTGRES_PASSWORD="$DB_PW" --from-literal=REDIS_PASSWORD="$REDIS_PW" \
+  --from-literal=DATABASE_URL="postgresql+asyncpg://lpr:$DB_PW@<release>-frigate-lpr-postgresql:5432/frigate_lpr" \
+  --from-literal=REDIS_URL="redis://:$REDIS_PW@<release>-frigate-lpr-redis:6379/0" \
+  | kubeseal --format yaml > lpr-sealedsecret.yaml
+```
+
+Notes: the chart's workloads read the files at start-up, so restart them after the secret
+changes (e.g. with [Reloader](https://github.com/stakater/Reloader) via `podAnnotations`).
+The same mechanism works outside Kubernetes: set `SECRETS_DIR` to any directory of
+`<SETTING_NAME>` files (Docker/Swarm secrets). Real environment variables still win.
+
 ## Configuration
 
 All app/DB/Redis/auth/tuning settings come from the environment

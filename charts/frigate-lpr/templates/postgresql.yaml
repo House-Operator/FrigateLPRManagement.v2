@@ -59,11 +59,16 @@ spec:
               value: {{ .Values.postgresql.auth.username | quote }}
             - name: POSTGRES_DB
               value: {{ .Values.postgresql.auth.database | quote }}
+            {{- if eq .Values.secrets.delivery "files" }}
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/db/password
+            {{- else }}
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ $pwSecret }}
                   key: {{ $pwKey }}
+            {{- end }}
             # Keep PGDATA in a subdir so a fresh PVC's lost+found never blocks initdb.
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
@@ -87,6 +92,27 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            {{- if eq .Values.secrets.delivery "files" }}
+            - name: db-password
+              mountPath: /run/secrets/db
+              readOnly: true
+            {{- end }}
+  {{- if or (eq .Values.secrets.delivery "files") (not .Values.postgresql.persistence.enabled) }}
+      volumes:
+        {{- if eq .Values.secrets.delivery "files" }}
+        - name: db-password
+          secret:
+            secretName: {{ $pwSecret }}
+            defaultMode: 0440
+            items:
+              - key: {{ $pwKey }}
+                path: password
+        {{- end }}
+        {{- if not .Values.postgresql.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+  {{- end }}
   {{- if .Values.postgresql.persistence.enabled }}
   volumeClaimTemplates:
     - metadata:
@@ -99,9 +125,5 @@ spec:
         {{- if .Values.postgresql.persistence.storageClass }}
         storageClassName: {{ .Values.postgresql.persistence.storageClass | quote }}
         {{- end }}
-  {{- else }}
-      volumes:
-        - name: data
-          emptyDir: {}
   {{- end }}
 {{- end }}
