@@ -39,6 +39,18 @@ app:
   cookieSecure: true
   sessionMaxAgeSeconds: 86400
   corsOrigins: []            # list of origins; empty = same-origin only
+  # Operator/admin actions (garage control, settings, users) need a PASSKEY session;
+  # password-only sessions are read-only (they can still enrol a passkey on the Account
+  # page). Set false only if you gate access another way (e.g. an identity-aware proxy).
+  auth:
+    requirePasskeyForPrivileged: true
+  # Interactive API docs (/api/docs). Off in production.
+  docsEnabled: false
+  # IPs/CIDRs of the Gateway/proxy pods whose X-Forwarded-For is trusted (rendered as
+  # FORWARDED_ALLOW_IPS). Needed for login rate limits to see the real client address;
+  # leave empty only if the app sees client IPs directly. Do NOT use "*" unless a
+  # NetworkPolicy guarantees only the Gateway can reach the pods.
+  trustedProxies: []
   retention:
     days: 30
     purgeCron: "15 3 * * *"
@@ -111,6 +123,8 @@ secrets:
   secretKey: ""                # >= 32 bytes entropy (cookie signing)
   encryptionKey: ""            # one or more comma-separated Fernet keys
   adminPassword: ""            # optional; empty => one-time password logged on first boot
+  metricsToken: ""             # bearer token for /metrics; empty => /metrics is disabled (404).
+                               # Required when serviceMonitor.enabled (the ServiceMonitor sends it).
 
 # --- Database migrations ----------------------------------------------------
 migrations:
@@ -143,7 +157,7 @@ service:
 # app still assumes https (WebAuthn origin derives from the hostname).
 httpRoute:
   enabled: true
-  hostname: lpr.ogizhelev.com
+  hostname: ""               # REQUIRED when enabled: the public hostname (also the WebAuthn rp_id)
   # The Gateway(s) this route attaches to. name is required; namespace defaults
   # to the release namespace; sectionName picks a specific listener (e.g. https).
   parentRefs:
@@ -204,15 +218,25 @@ autoscaling:
   targetMemoryUtilizationPercentage: ""
 
 # --- NetworkPolicy ----------------------------------------------------------
-# Off by default: the ingest workload needs LAN egress to the ESPHome device
-# and Frigate's MQTT broker, which a naive default-deny would sever.
+# On by default (no effect on clusters whose CNI doesn't enforce NetworkPolicy).
+#  * app pods: ingress on 8000 from `ingressFrom` (empty = any source, e.g. the Gateway
+#    + kubelet probes + Prometheus); egress only to DNS, the datastores, and the LAN.
+#  * bundled Postgres/Redis: ingress only from the app pods.
+# The ingest workload must reach the ESPHome device, the MQTT broker and Frigate on the
+# LAN; with no CIDRs set below, the private (RFC1918) ranges are allowed on those ports.
 networkPolicy:
-  enabled: false
-  # CIDRs the ingest workload must reach on the LAN (use /32 for single hosts).
-  esphomeCIDR: ""
-  mqttCIDR: ""
-  # Extra egress CIDRs (e.g. Frigate HTTP for snapshots).
-  extraEgressCIDRs: []
+  enabled: true
+  # Restrict who may reach the app (list of NetworkPolicy peers), e.g. the Gateway's namespace:
+  #   ingressFrom:
+  #     - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gateway-system}}
+  ingressFrom: []
+  lanCIDRs: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+  esphomeCIDR: ""            # narrow the ESPHome device (6053), e.g. 10.10.4.42/32
+  mqttCIDR: ""               # narrow the MQTT broker (1883/8883)
+  extraEgressCIDRs: []       # narrow Frigate's HTTP API (replaces lanCIDRs for frigatePorts)
+  frigatePorts: [80, 443, 5000, 8971]
+  # Only used when postgresql/redis are EXTERNAL (bundled ones are matched by pod label).
+  externalDatastoreCIDRs: []
 
 # --- Prometheus Operator ServiceMonitor -------------------------------------
 serviceMonitor:
@@ -232,7 +256,9 @@ postgresql:
   enabled: true
   image:
     repository: postgres
-    tag: "16-alpine"
+    # Pinned by digest (tag kept for readability). Refresh deliberately; Dependabot
+    # does not scan chart values.
+    tag: "16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"
     pullPolicy: IfNotPresent
   auth:
     username: lpr
@@ -255,7 +281,7 @@ redis:
   enabled: true
   image:
     repository: redis
-    tag: "7-alpine"
+    tag: "7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
     pullPolicy: IfNotPresent
   auth:
     enabled: true

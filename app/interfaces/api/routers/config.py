@@ -46,20 +46,20 @@ async def put_mqtt(
     user: RequireAdmin,
     container: Annotated[Container, Depends(get_container)],
 ) -> MqttConfigOut:
+    new_config = MqttConfig(
+        enabled=body.enabled,
+        host=body.host,
+        port=body.port,
+        username=body.username,
+        password=body.password,
+        client_id=body.client_id,
+        tls_enabled=body.tls_enabled,
+        tls_ca_cert=body.tls_ca_cert,
+        tls_insecure=body.tls_insecure,
+    )
+    await container.validate_mqtt_config(new_config)  # blocked target -> 400, not saved
     async with container.uow_factory() as uow:
-        await uow.config.set_mqtt(
-            MqttConfig(
-                enabled=body.enabled,
-                host=body.host,
-                port=body.port,
-                username=body.username,
-                password=body.password,
-                client_id=body.client_id,
-                tls_enabled=body.tls_enabled,
-                tls_ca_cert=body.tls_ca_cert,
-                tls_insecure=body.tls_insecure,
-            )
-        )
+        await uow.config.set_mqtt(new_config)
     await container.reload_mqtt()
     return await get_mqtt(user, container)
 
@@ -164,16 +164,16 @@ async def put_esphome(
     user: RequireAdmin,
     container: Annotated[Container, Depends(get_container)],
 ) -> EsphomeConfigOut:
+    new_config = EsphomeConfig(
+        host=body.host,
+        port=body.port,
+        api_key=body.api_key,
+        device_name=body.device_name,
+        cover_entity_key=body.cover_entity_key,
+    )
+    await container.validate_esphome_config(new_config)  # blocked target -> 400, not saved
     async with container.uow_factory() as uow:
-        await uow.config.set_esphome(
-            EsphomeConfig(
-                host=body.host,
-                port=body.port,
-                api_key=body.api_key,
-                device_name=body.device_name,
-                cover_entity_key=body.cover_entity_key,
-            )
-        )
+        await uow.config.set_esphome(new_config)
     await container.reload_esphome()
     return await get_esphome(user, container)
 

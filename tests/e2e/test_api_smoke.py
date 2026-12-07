@@ -239,3 +239,45 @@ async def test_oversized_login_input_is_rejected(running_app: object) -> None:
             "/api/v1/auth/login", json={"email": ADMIN_EMAIL, "password": "x" * 100_000}
         )
     assert resp.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Exposure
+# ---------------------------------------------------------------------------
+async def test_metrics_requires_token_and_is_hidden_without_one(
+    running_app: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = running_app.state.container.settings  # type: ignore[attr-defined]
+    async with _client(running_app) as client:
+        monkeypatch.setattr(settings, "metrics_token", "s3cret-metrics-token")
+        assert (await client.get("/metrics")).status_code == 401
+        bad = await client.get("/metrics", headers={"Authorization": "Bearer nope"})
+        assert bad.status_code == 401
+        ok = await client.get("/metrics", headers={"Authorization": "Bearer s3cret-metrics-token"})
+        assert ok.status_code == 200
+
+        monkeypatch.setattr(settings, "metrics_token", None)
+        monkeypatch.setattr(settings, "app_env", "prod")  # no token + prod => endpoint absent
+        assert (await client.get("/metrics")).status_code == 404
+
+
+async def test_public_health_endpoints_leak_nothing(running_app: object) -> None:
+    async with _client(running_app) as client:
+        ready = await client.get("/health/ready")
+        status_ = await client.get("/health/status")
+    assert ready.content == b""  # bodyless: status code only
+    assert set(status_.json()) == {"operational"}  # no version, no component map
+
+
+async def test_security_headers_are_present(running_app: object) -> None:
+    async with _client(running_app) as client:
+        headers = (await client.get("/health/live")).headers
+    for name in (
+        "x-frame-options",
+        "x-content-type-options",
+        "strict-transport-security",
+        "permissions-policy",
+        "cross-origin-opener-policy",
+        "cross-origin-resource-policy",
+    ):
+        assert name in headers, name

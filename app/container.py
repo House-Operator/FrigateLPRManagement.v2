@@ -52,6 +52,7 @@ from app.infrastructure.esphome.cover import EsphomeCover
 from app.infrastructure.frigate.known_plates import FrigateKnownPlatesClient
 from app.infrastructure.frigate.snapshot import FrigateSnapshotProvider, MqttSnapshotCache
 from app.infrastructure.mqtt.ingest import MqttIngest
+from app.infrastructure.netguard import ensure_outbound_allowed
 from app.infrastructure.redis.cache import RedisPlateCache
 from app.infrastructure.redis.client import build_redis
 from app.infrastructure.redis.cooldown import RedisCooldown
@@ -373,13 +374,37 @@ class Container:
         return "ok" if ok else "error"
 
     # -- integration connection tests (admin "Test connection") -------------
+    async def _outbound_ok(self, target: str) -> None:
+        await ensure_outbound_allowed(target, allow_loopback=self.settings.is_dev)
+
+    async def validate_mqtt_config(self, config: MqttConfig) -> None:
+        if config.host:
+            await self._outbound_ok(config.host)
+
+    async def validate_esphome_config(self, config: EsphomeConfig) -> None:
+        if config.host:
+            await self._outbound_ok(config.host)
+
     async def test_mqtt_connection(self, config: MqttConfig) -> ConnectionTestResult:
+        try:
+            await self.validate_mqtt_config(config)
+        except ConfigError as exc:
+            return ConnectionTestResult(False, str(exc))
         return await test_mqtt(config)
 
     async def test_esphome_connection(self, config: EsphomeConfig) -> ConnectionTestResult:
+        try:
+            await self.validate_esphome_config(config)
+        except ConfigError as exc:
+            return ConnectionTestResult(False, str(exc))
         return await test_esphome(config)
 
     async def test_frigate_connection(self, config: FrigateConfig) -> ConnectionTestResult:
+        if config.frigate_base_url:
+            try:
+                await self._outbound_ok(config.frigate_base_url)
+            except ConfigError as exc:
+                return ConnectionTestResult(False, str(exc))
         return await test_frigate(config, check_config_access=True)
 
     async def validate_frigate_config(self, config: FrigateConfig) -> None:

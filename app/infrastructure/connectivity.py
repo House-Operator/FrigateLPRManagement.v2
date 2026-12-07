@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import socket
+import ssl
 from dataclasses import dataclass
 
 import aiomqtt
@@ -31,7 +33,26 @@ class ConnectionTestResult:
 
 
 def _reason(exc: Exception) -> str:
-    return str(exc).strip() or exc.__class__.__name__
+    """A short, GENERIC failure category for the UI/API.
+
+    Raw exception text can reveal what is listening on internal hosts/ports (an
+    oracle for probing the network). The full error goes to the server log only.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code} from the server."
+    if isinstance(exc, TimeoutError | httpx.TimeoutException):
+        return "Timed out."
+    if isinstance(exc, ConnectionRefusedError | httpx.ConnectError):
+        return "Connection refused or host unreachable."
+    if isinstance(exc, socket.gaierror):
+        return "Host name could not be resolved."
+    if isinstance(exc, ssl.SSLError):
+        return "TLS handshake failed."
+    if isinstance(exc, aiomqtt.MqttError):
+        return "MQTT error (check credentials / TLS settings)."
+    if isinstance(exc, httpx.InvalidURL):
+        return "Invalid URL."
+    return "Connection failed (see server log)."
 
 
 async def test_mqtt(cfg: MqttConfig, *, timeout_s: float = 8.0) -> ConnectionTestResult:
@@ -57,7 +78,7 @@ async def test_mqtt(cfg: MqttConfig, *, timeout_s: float = 8.0) -> ConnectionTes
     except TimeoutError:
         return ConnectionTestResult(False, f"Timed out connecting to {cfg.host}:{cfg.port}.")
     except Exception as exc:
-        _log.info("mqtt_test_failed", host=cfg.host, error=_reason(exc))
+        _log.info("mqtt_test_failed", host=cfg.host, error=str(exc))
         return ConnectionTestResult(False, _reason(exc))
 
 
@@ -84,7 +105,7 @@ async def test_esphome(cfg: EsphomeConfig, *, timeout_s: float = 8.0) -> Connect
     except TimeoutError:
         return ConnectionTestResult(False, f"Timed out connecting to {cfg.host}:{cfg.port}.")
     except Exception as exc:
-        _log.info("esphome_test_failed", host=cfg.host, error=_reason(exc))
+        _log.info("esphome_test_failed", host=cfg.host, error=str(exc))
         return ConnectionTestResult(False, _reason(exc))
     finally:
         with contextlib.suppress(Exception):
@@ -122,5 +143,5 @@ async def test_frigate(
         version = resp.text.strip()[:64]
         return ConnectionTestResult(True, f"Connected. Frigate version {version}.")
     except Exception as exc:
-        _log.info("frigate_test_failed", base_url=base, error=_reason(exc))
+        _log.info("frigate_test_failed", base_url=base, error=str(exc))
         return ConnectionTestResult(False, _reason(exc))

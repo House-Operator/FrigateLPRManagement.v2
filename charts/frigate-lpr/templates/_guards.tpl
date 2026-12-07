@@ -68,4 +68,14 @@ Each `fail` aborts `helm template`/`install` with an actionable message.
 {{- end -}}
 {{- end -}}
 
+{{- /* 8. an enabled HTTPRoute needs a hostname (also the WebAuthn rp_id) */ -}}
+{{- if and .Values.httpRoute.enabled (not .Values.httpRoute.hostname) -}}
+{{- fail "frigate-lpr: httpRoute.hostname is required when httpRoute.enabled (the public hostname; it is also the WebAuthn rp_id)." -}}
+{{- end -}}
+
+{{- /* 9. the ServiceMonitor scrapes /metrics with a bearer token */ -}}
+{{- if and .Values.serviceMonitor.enabled (not .Values.secrets.metricsToken) (not .Values.secrets.existingSecret) -}}
+{{- fail "frigate-lpr: serviceMonitor.enabled needs secrets.metricsToken (or an existingSecret containing METRICS_TOKEN) — /metrics is disabled without a token." -}}
+{{- end -}}
+
 {{- end -}}

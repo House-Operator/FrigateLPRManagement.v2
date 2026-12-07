@@ -16,4 +16,10 @@ spec:
     - port: http
       path: /metrics
       interval: {{ .Values.serviceMonitor.interval }}
+      # /metrics requires the bearer token from the app Secret (key METRICS_TOKEN).
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ include "frigate-lpr.secretName" . }}
+          key: METRICS_TOKEN
 {{- end }}

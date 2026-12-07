@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version
+import hmac
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.exceptions import RedisError
@@ -16,13 +16,6 @@ from app.core.observability import REGISTRY
 from app.interfaces.api.deps import get_container
 
 router = APIRouter(tags=["system"])
-
-
-def _app_version() -> str:
-    try:
-        return version("frigate-lpr-management")
-    except PackageNotFoundError:  # pragma: no cover - installed in the image
-        return "unknown"
 
 
 @router.get("/health/live")
@@ -62,35 +55,39 @@ async def ready(container: Annotated[Container, Depends(get_container)]) -> Resp
             container.mqtt_ingest is not None and container.mqtt_ingest.is_connected()
         )
 
-    healthy = all(checks.values())
-    return Response(
-        content=str(checks),
-        status_code=200 if healthy else 503,
-        media_type="text/plain",
-    )
+    # Bodyless: the detail (which dependency is down) is for operators via logs/metrics,
+    # not for anonymous callers. Probes only need the status code.
+    return Response(status_code=200 if all(checks.values()) else 503)
 
 
 @router.get("/metrics")
-async def metrics() -> Response:
+async def metrics(
+    request: Request, container: Annotated[Container, Depends(get_container)]
+) -> Response:
+    """Prometheus metrics. Requires ``Authorization: Bearer <METRICS_TOKEN>``; with no
+    token configured the endpoint does not exist (404) outside dev."""
+    settings = container.settings
+    token = settings.metrics_token
+    if token:
+        supplied = request.headers.get("authorization", "")
+        expected = f"Bearer {token}"
+        if not hmac.compare_digest(supplied.encode(), expected.encode()):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid metrics token")
+    elif not settings.is_dev:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
     return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 @router.get("/health/status")
-async def status(container: Annotated[Container, Depends(get_container)]) -> JSONResponse:
-    """Public operational status: overall + per-component.
+async def health_status(container: Annotated[Container, Depends(get_container)]) -> JSONResponse:
+    """Public up/down for uptime monitors: 200 when operational, 503 otherwise.
 
-    A component is 'ok', 'error', or 'disabled' (not configured / not managed by
-    this workload). The app is operational when no component is in 'error'.
-    Returns 200 when operational, 503 otherwise, with the JSON body either way
-    so uptime monitors get both a status code and detail.
+    Deliberately minimal — no version, no per-component detail (that would map the
+    deployment for an anonymous caller). Signed-in admins see component status on the
+    dashboard.
     """
     components = await container.health_status()
     operational = not any(v == "error" for v in components.values())
     return JSONResponse(
-        status_code=200 if operational else 503,
-        content={
-            "operational": operational,
-            "version": _app_version(),
-            "components": components,
-        },
+        status_code=200 if operational else 503, content={"operational": operational}
     )
