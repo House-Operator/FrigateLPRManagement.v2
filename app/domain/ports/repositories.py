@@ -43,7 +43,6 @@ class PlateRepoPort(Protocol):
 
     async def all(self) -> list[Plate]:
         """Every plate (enabled or not), ordered by id — used by export/sync."""
-        ...
 
 
 class RecognitionRepoPort(Protocol):

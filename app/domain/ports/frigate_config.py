@@ -12,7 +12,6 @@ class FrigateKnownPlatesPort(Protocol):
 
     async def read(self) -> dict[str, tuple[str, ...]]:
         """Current ``known_plates`` ({} when absent). Raises ``FrigateSyncError``."""
-        ...
 
     async def add(self, wanted: Mapping[str, Sequence[str]]) -> int:
         """Merge ``wanted`` into Frigate's config, preserving everything else.
@@ -21,4 +20,3 @@ class FrigateKnownPlatesPort(Protocol):
         plate), writes only if something changed, and returns the number of plate
         entries added. Raises ``FrigateSyncError``.
         """
-        ...
