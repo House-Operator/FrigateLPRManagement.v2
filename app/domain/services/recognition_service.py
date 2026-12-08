@@ -6,6 +6,7 @@ endpoint skipped the per-owner check that the detail endpoint had).
 
 from __future__ import annotations
 
+from app.core.observability import get_logger
 from app.domain.models.recognition import PlateRecognition
 from app.domain.models.user import User
 from app.domain.policies.authz import ensure_can_access_owned, ensure_role, scope_owner_filter
@@ -13,6 +14,8 @@ from app.domain.ports.snapshots import SnapshotStoragePort
 from app.domain.ports.uow import UnitOfWork, UnitOfWorkFactory
 from app.domain.values.enums import Role
 from app.domain.values.results import EntityNotFound
+
+_log = get_logger("recognitions")
 
 
 class RecognitionService:
@@ -47,7 +50,17 @@ class RecognitionService:
             snap = await uow.recognitions.get_snapshot(recognition_id)
         if snap is None:
             raise EntityNotFound("snapshot not found")
-        data = await self._storage.load(snap.storage_path)
+        try:
+            data = await self._storage.load(snap.storage_path)
+        except FileNotFoundError:
+            # The row says there is a snapshot but the file is gone (volume not persistent /
+            # not shared between pods, or purged out of band). A 404, not a 500.
+            _log.warning(
+                "snapshot_file_missing",
+                recognition_id=recognition_id,
+                storage_path=snap.storage_path,
+            )
+            raise EntityNotFound("snapshot file is no longer available") from None
         return data, snap.mime_type
 
     async def delete(self, user: User, recognition_id: int) -> None:

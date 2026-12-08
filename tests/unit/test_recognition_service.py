@@ -139,3 +139,13 @@ async def test_delete_requires_admin(uow_factory, storage, service):
     await service.delete(admin, rec.id)
     with pytest.raises(EntityNotFound):
         await service.get(admin, rec.id)
+
+
+async def test_snapshot_file_gone_is_a_not_found_not_a_crash(uow_factory, storage, service):
+    """The DB row exists but the file vanished (e.g. non-persistent volume): 404, not 500."""
+    admin = await _seed_user(uow_factory, "root@example.com", Role.ADMIN)
+    rec = await _seed_recognition(uow_factory, storage, plate_id=None)
+    storage.saved.clear()  # the volume lost the file
+
+    with pytest.raises(EntityNotFound, match="no longer available"):
+        await service.snapshot_bytes(admin, rec.id)
