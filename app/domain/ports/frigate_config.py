@@ -13,10 +13,14 @@ class FrigateKnownPlatesPort(Protocol):
     async def read(self) -> dict[str, tuple[str, ...]]:
         """Current ``known_plates`` ({} when absent). Raises ``FrigateSyncError``."""
 
-    async def add(self, wanted: Mapping[str, Sequence[str]]) -> int:
+    async def add(self, wanted: Mapping[str, Sequence[str]], *, restart: bool = False) -> int:
         """Merge ``wanted`` into Frigate's config, preserving everything else.
 
         Re-reads the live config, adds only what is missing (dedup by normalized
         plate), writes only if something changed, and returns the number of plate
-        entries added. Raises ``FrigateSyncError``.
+        entries added. With ``restart`` the save also restarts Frigate so the new
+        plates take effect (only when something was written). Raises ``FrigateSyncError``.
         """
+
+    async def restart(self) -> None:
+        """Restart Frigate now (``POST /api/restart``). Raises ``FrigateSyncError``."""

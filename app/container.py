@@ -15,12 +15,14 @@ from typing import Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from app.core.encryption import FernetSecretBox
 from app.core.observability import get_logger, plate_metrics
 from app.core.settings import Settings
 from app.domain.models.config import EsphomeConfig, FrigateConfig, MqttConfig
 from app.domain.services.auth import AuthService
+from app.domain.services.frigate_auto_sync import FrigateAutoSync
 from app.domain.services.frigate_sync_service import FrigateSyncService
 from app.domain.services.garage_controller import GarageController
 from app.domain.services.ingest import IngestRecognition
@@ -151,18 +153,28 @@ class Container:
             per_ip_per_minute=settings.rate_limit_login_per_ip_per_minute,
             per_account_per_hour=settings.rate_limit_login_per_account_per_hour,
         )
-        self.plates = PlateService(uow_factory=self.uow_factory, cache=self.cache)
+        self.plates = PlateService(
+            uow_factory=self.uow_factory,
+            cache=self.cache,
+            # late-bound: auto-sync is built after (it depends on plates transitively)
+            on_change=lambda: self.frigate_auto_sync.notify_plate_changed(),  # noqa: PLW0108
+        )
         self.plate_transfer = PlateTransferService(
             uow_factory=self.uow_factory, plates=self.plates, clock=self.clock
         )
         self.frigate_known_plates = FrigateKnownPlatesClient(
             base_url_source=lambda: self._config.frigate.frigate_base_url,
-            save_option=settings.frigate_config_save_option,
         )
         self.frigate_sync = FrigateSyncService(
             uow_factory=self.uow_factory,
             transfer=self.plate_transfer,
             frigate=self.frigate_known_plates,
+        )
+        self.frigate_auto_sync = FrigateAutoSync(
+            uow_factory=self.uow_factory,
+            sync=self.frigate_sync,
+            clock=self.clock,
+            debounce_s=settings.frigate_push_debounce_s,
         )
         self.users = UserService(uow_factory=self.uow_factory)
         self.recognitions = RecognitionService(uow_factory=self.uow_factory, storage=self.storage)
@@ -265,6 +277,16 @@ class Container:
             CronTrigger.from_crontab(self.settings.retention_purge_cron),
             id="retention-purge",
             replace_existing=True,
+        )
+        # Checked every minute; the configured interval/direction is read from the DB each
+        # time, so editing it in the UI needs no reschedule (and works in split topology).
+        self.scheduler.add_job(
+            self.frigate_auto_sync.tick,
+            IntervalTrigger(minutes=1),
+            id="frigate-auto-sync",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
         )
         self.scheduler.start()
 

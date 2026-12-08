@@ -6,7 +6,12 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from app.domain.values.enums import Role
+from app.domain.models.config import (
+    DEFAULT_AUTO_SYNC_INTERVAL_MIN,
+    MAX_AUTO_SYNC_INTERVAL_MIN,
+    MIN_AUTO_SYNC_INTERVAL_MIN,
+)
+from app.domain.values.enums import Role, SyncDirection
 
 
 class LoginRequest(BaseModel):
@@ -98,6 +103,7 @@ class FrigateSyncOut(BaseModel):
     already_in_frigate: int
     skipped_entries: list[str]
     unlabeled: int
+    restarted: bool = False
 
 
 class PlateImportOut(ImportReportOut):
@@ -171,6 +177,14 @@ class FrigateConfigIn(BaseModel):
     frigate_base_url: str | None = None
     cameras: list[CameraIn] = Field(default_factory=list)
     global_min_score: float = 0.0
+    # Plate sync with Frigate's lpr.known_plates (all off by default).
+    auto_sync_enabled: bool = False
+    auto_sync_direction: SyncDirection = SyncDirection.BOTH
+    auto_sync_interval_minutes: int = Field(
+        DEFAULT_AUTO_SYNC_INTERVAL_MIN, ge=MIN_AUTO_SYNC_INTERVAL_MIN, le=MAX_AUTO_SYNC_INTERVAL_MIN
+    )
+    push_on_plate_change: bool = False
+    restart_after_change: bool = False
 
 
 class FrigateConfigOut(FrigateConfigIn):

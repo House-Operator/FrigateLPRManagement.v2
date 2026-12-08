@@ -122,9 +122,10 @@ class Settings(BaseSettings):
     # On start-up (ingest workload only): import Frigate's lpr.known_plates into the
     # DB, then export DB plates missing from Frigate. Additive; never removes anything.
     frigate_sync_on_startup: bool = False  # opt-in
-    # "saveonly" writes Frigate's config file (takes effect on Frigate's next restart);
-    # "restart" also restarts Frigate — only ever triggered when plates were added.
-    frigate_config_save_option: Literal["saveonly", "restart"] = "saveonly"
+    # Seconds to wait after a plate is added/edited before pushing to Frigate, so a batch of
+    # edits causes one export (and at most one Frigate restart). Whether to push at all, the
+    # periodic sync and "restart Frigate" are runtime settings in the UI (Settings > Frigate).
+    frigate_push_debounce_s: float = Field(20.0, ge=0.0, le=600.0)
 
     # --- WebAuthn (passkeys) ----------------------------------------------
     # rp_id must equal the hostname the app is served from (no port, no scheme).

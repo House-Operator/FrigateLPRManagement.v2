@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from app.domain.models.audit import NewAuditLog
 from app.domain.models.plate import NewPlate, Plate, PlateUpdate
@@ -23,10 +23,13 @@ class PlateService:
         uow_factory: UnitOfWorkFactory,
         cache: PlateCachePort,
         cache_ttl_s: int = 86_400,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         self._uow_factory = uow_factory
         self._cache = cache
         self._ttl = cache_ttl_s
+        # Fire-and-forget hook after a plate is added/edited (e.g. push it to Frigate).
+        self._on_change = on_change
 
     async def list(self, actor: User, *, limit: int = 50, offset: int = 0) -> list[Plate]:
         owner = scope_owner_filter(actor)
@@ -84,6 +87,7 @@ class PlateService:
         # immediately instead of being masked for the negative TTL (v1-review C8).
         await self._invalidate(data.normalized_plate_number)
         await self._reindex()
+        self._changed()
         return plate
 
     async def update(self, actor: User, plate_id: int, update: PlateUpdate) -> Plate:
@@ -110,6 +114,7 @@ class PlateService:
             )
         await self._invalidate(existing.normalized_plate_number)
         await self._reindex()
+        self._changed()
         return plate
 
     async def delete(self, actor: User, plate_id: int) -> None:
@@ -138,6 +143,10 @@ class PlateService:
 
     async def warm_cache(self) -> None:
         await self._reindex()
+
+    def _changed(self) -> None:
+        if self._on_change is not None:
+            self._on_change()
 
     # -- cache maintenance --------------------------------------------------
     async def _reindex(self) -> None:

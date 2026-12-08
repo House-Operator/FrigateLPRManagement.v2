@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.models.config import EsphomeConfig, FrigateConfig, MqttConfig
 from app.domain.ports.security import SecretBoxPort
+from app.domain.values.enums import SyncDirection
 from app.domain.values.tuning import CameraFilter
 from app.infrastructure.db.orm import EsphomeConfigORM, FrigateConfigORM, MqttConfigORM
 
@@ -84,6 +85,11 @@ class SqlAlchemyConfigRepo:
             frigate_base_url=row.frigate_base_url,
             cameras=cameras,
             global_min_score=row.global_min_score,
+            auto_sync_enabled=row.auto_sync_enabled,
+            auto_sync_direction=SyncDirection(row.auto_sync_direction),
+            auto_sync_interval_minutes=row.auto_sync_interval_minutes,
+            push_on_plate_change=row.push_on_plate_change,
+            restart_after_change=row.restart_after_change,
         )
 
     async def set_frigate(self, config: FrigateConfig) -> None:
@@ -94,6 +100,11 @@ class SqlAlchemyConfigRepo:
             [{"name": c.name, "min_score": c.min_score} for c in config.cameras]
         )
         row.global_min_score = config.global_min_score
+        row.auto_sync_enabled = config.auto_sync_enabled
+        row.auto_sync_direction = config.auto_sync_direction.value
+        row.auto_sync_interval_minutes = config.auto_sync_interval_minutes
+        row.push_on_plate_change = config.push_on_plate_change
+        row.restart_after_change = config.restart_after_change
         await self._s.flush()
 
     # -- ESPHome ------------------------------------------------------------

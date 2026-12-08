@@ -43,6 +43,7 @@ def _sync_out(report: FrigateSyncReport) -> FrigateSyncOut:
         already_in_frigate=report.already_in_frigate,
         skipped_entries=list(report.skipped_entries),
         unlabeled=report.unlabeled,
+        restarted=report.restarted,
     )
 
 
@@ -120,6 +121,14 @@ async def export_to_frigate(
     user: RequireAdmin, container: Annotated[Container, Depends(get_container)]
 ) -> FrigateSyncOut:
     return _sync_out(await container.frigate_sync.export_to_frigate(actor_id=user.id))
+
+
+@router.post("/frigate/restart", response_model=FrigateSyncOut)
+async def restart_frigate(
+    user: RequireAdmin, container: Annotated[Container, Depends(get_container)]
+) -> FrigateSyncOut:
+    """Restart Frigate now — e.g. after plates were saved with the restart option off."""
+    return _sync_out(await container.frigate_sync.restart_frigate(actor_id=user.id))
 
 
 @router.get("", response_model=Page[PlateOut])

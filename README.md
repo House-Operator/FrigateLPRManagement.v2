@@ -212,8 +212,20 @@ the app imports Frigate's plates into the DB, then adds DB plates that Frigate l
   is created). Deletions do not propagate in either direction.
 - Only enabled, labelled plates are exported. Non-plain Frigate entries (e.g. regexes) are
   left untouched and not imported.
-- `FRIGATE_CONFIG_SAVE_OPTION=saveonly` (default) writes Frigate's config file; set
-  `restart` to also restart Frigate — only when plates were actually added.
+- **Automatic sync — Settings → Frigate → "Plate sync with Frigate"** (all off by default,
+  stored in the DB, applies without a restart):
+  - *Sync automatically on a schedule*: direction (both ways / app → Frigate / Frigate → app)
+    and an interval in minutes. Runs in the ingest/monolith workload, checked each minute.
+  - *Push a plate to Frigate shortly after it is added or edited*: debounced by
+    `FRIGATE_PUSH_DEBOUNCE_S` (default 20 s, Helm `app.frigate.pushDebounceSeconds`), so
+    adding several plates is one push.
+  - *Restart Frigate whenever plates are added to its config*: used by every sync (manual,
+    start-up, scheduled, push) and only when a plate was actually written — a pull from
+    Frigate, or a sync with nothing new, never restarts it. A restart briefly interrupts
+    Frigate's detection and recording.
+- **Restart on demand**: Plates → Frigate → *Restart Frigate…*, or `POST /plates/frigate/restart`
+  (admin). Use it to load plates that were saved while the restart option was off.
+  This replaces the old `FRIGATE_CONFIG_SAVE_OPTION` / `app.frigate.configSaveOption` setting.
 - Frigate must expose the config API without auth (e.g. internal port 5000).
 
 ## Testing & quality gates

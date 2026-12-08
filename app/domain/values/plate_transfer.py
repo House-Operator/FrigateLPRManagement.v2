@@ -144,10 +144,13 @@ class FrigateSyncReport:
     skipped_entries: tuple[str, ...] = ()  # Frigate entries we won't import (e.g. regexes)
     unlabeled: int = 0  # DB plates with no label — Frigate needs a name, so not exported
     already_in_frigate: int = 0  # DB plate/label pairs Frigate already had (deduplicated)
+    restarted: bool = False  # Frigate was told to restart so the new plates take effect
 
     def summary(self) -> str:
         if self.status is not SyncStatus.OK:
             return f"{self.status.value}: {self.detail}"
+        if self.restarted and self.imported is None and self.exported == 0:
+            return "Frigate restart requested"
         parts: list[str] = []
         if self.imported is not None:
             i = self.imported
@@ -159,6 +162,8 @@ class FrigateSyncReport:
             f"exported {self.exported} new entries to Frigate, "
             f"{self.already_in_frigate} already in Frigate (deduplicated)"
         )
+        if self.restarted:
+            parts.append("Frigate restarted")
         if self.skipped_entries:
             parts.append(f"left {len(self.skipped_entries)} non-plain Frigate entries untouched")
         if self.unlabeled:

@@ -22,6 +22,7 @@ from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from tests.conftest import require_database_url
 
+from app.domain.models.config import FrigateConfig
 from app.domain.values.session import AuthMethod
 
 if TYPE_CHECKING:
@@ -391,3 +392,79 @@ async def test_http_metrics_use_route_templates_in_the_real_app(
     assert "/api/v1/plates/12345" not in body  # raw path never becomes a label
     assert "lpr_door_command_seconds" in body
     assert "lpr_plate_last_seen_timestamp_seconds" in body or "lpr_recognitions_total" in body
+
+
+# ---------------------------------------------------------------------------
+# Frigate sync settings, restart, and push-on-plate-change
+# ---------------------------------------------------------------------------
+async def test_frigate_sync_settings_round_trip_and_validation(running_app: object) -> None:
+    async with _client(running_app) as client:
+        await _login_and_rotate(client)
+        body = {
+            "auto_sync_enabled": True,
+            "auto_sync_direction": "to_frigate",
+            "auto_sync_interval_minutes": 30,
+            "push_on_plate_change": True,
+            "restart_after_change": True,
+        }
+        saved = await client.put("/api/v1/config/frigate", json=body)  # no URL => no live check
+        assert saved.status_code == 200, saved.text
+        got = (await client.get("/api/v1/config/frigate")).json()
+        assert {k: got[k] for k in body} == body
+
+        for bad in (
+            {"auto_sync_interval_minutes": 0},
+            {"auto_sync_interval_minutes": 5000},
+            {"auto_sync_direction": "sideways"},
+        ):
+            assert (await client.put("/api/v1/config/frigate", json=bad)).status_code == 422
+
+
+async def test_restart_endpoint_needs_admin_and_a_configured_frigate(running_app: object) -> None:
+    async with _client(running_app) as anon:
+        assert (await anon.post("/api/v1/plates/frigate/restart")).status_code == 401
+    async with _client(running_app) as client:
+        await _login_and_rotate(client)
+        resp = await client.post("/api/v1/plates/frigate/restart")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "skipped"  # no Frigate URL configured
+
+
+async def test_adding_a_plate_pushes_to_frigate_and_restarts_it(running_app: object) -> None:
+    import httpx  # noqa: PLC0415
+
+    saves: list[tuple[str, str]] = []
+
+    def fake_frigate(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/config/raw":
+            return httpx.Response(200, text="lpr:\n  known_plates: {}\n")
+        if request.url.path == "/api/config/save":
+            saves.append((request.url.params["save_option"], request.content.decode()))
+            return httpx.Response(200, json={"success": True})
+        return httpx.Response(404)
+
+    container = running_app.state.container  # type: ignore[attr-defined]
+    container.frigate_known_plates._transport = httpx.MockTransport(fake_frigate)
+    container.frigate_auto_sync._debounce_s = 0.0
+    async with container.uow_factory() as uow:
+        await uow.config.set_frigate(
+            FrigateConfig(
+                frigate_base_url="http://frigate.test:5000",
+                push_on_plate_change=True,
+                restart_after_change=True,
+            )
+        )
+    await container.reload_frigate()
+
+    async with _client(running_app) as client:
+        await _login_and_rotate(client)
+        created = await client.post(
+            "/api/v1/plates",
+            json={"plate_number": "PUSH 1", "owner_name": "o", "allowed_labels": ["bmwx1"]},
+        )
+        assert created.status_code == 201, created.text
+        await container.frigate_auto_sync._push_task
+
+    assert len(saves) == 1
+    option, text = saves[0]
+    assert option == "restart" and "PUSH1" in text and "bmwx1" in text

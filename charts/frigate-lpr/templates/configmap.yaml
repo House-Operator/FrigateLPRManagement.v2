@@ -41,7 +41,7 @@ data:
   DEVICE_CALL_TIMEOUT_S: {{ .Values.app.garage.deviceCallTimeoutS | quote }}
   # Frigate known_plates sync
   FRIGATE_SYNC_ON_STARTUP: {{ .Values.app.frigate.syncOnStartup | quote }}
-  FRIGATE_CONFIG_SAVE_OPTION: {{ .Values.app.frigate.configSaveOption | quote }}
+  FRIGATE_PUSH_DEBOUNCE_S: {{ .Values.app.frigate.pushDebounceSeconds | quote }}
   # Rate limiting
   RATE_LIMIT_LOGIN_PER_MINUTE: {{ .Values.app.rateLimit.loginPerMinute | quote }}
   RATE_LIMIT_GARAGE_MIN_INTERVAL_S: {{ .Values.app.rateLimit.garageMinIntervalS | quote }}

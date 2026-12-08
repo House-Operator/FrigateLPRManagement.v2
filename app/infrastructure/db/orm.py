@@ -189,6 +189,19 @@ class FrigateConfigORM(Base):
     frigate_base_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     cameras: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
     global_min_score: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    auto_sync_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    auto_sync_direction: Mapped[str] = mapped_column(
+        String(16), default="both", server_default="both"
+    )
+    auto_sync_interval_minutes: Mapped[int] = mapped_column(
+        Integer, default=15, server_default="15"
+    )
+    push_on_plate_change: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+    restart_after_change: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

@@ -22,7 +22,7 @@ from app.domain.policies.known_plates import (
 from app.domain.ports.frigate_config import FrigateKnownPlatesPort
 from app.domain.ports.uow import UnitOfWorkFactory
 from app.domain.services.plate_transfer_service import PlateTransferService
-from app.domain.values.enums import AuditAction
+from app.domain.values.enums import AuditAction, SyncDirection
 from app.domain.values.plate_transfer import FrigateSyncReport, JsonImportResult, SyncStatus
 from app.domain.values.results import FrigateSyncError
 
@@ -45,6 +45,36 @@ class FrigateSyncService:
     async def sync(self, *, actor_id: int | None = None) -> FrigateSyncReport:
         """Import then export — afterwards both sides hold the union."""
         return await self._run(actor_id, do_import=True, do_export=True)
+
+    async def run_direction(
+        self, direction: SyncDirection, *, actor_id: int | None = None
+    ) -> FrigateSyncReport:
+        """Sync in the configured direction (used by the automatic triggers)."""
+        return await self._run(
+            actor_id,
+            do_import=direction in (SyncDirection.BOTH, SyncDirection.FROM_FRIGATE),
+            do_export=direction in (SyncDirection.BOTH, SyncDirection.TO_FRIGATE),
+        )
+
+    async def restart_frigate(self, *, actor_id: int | None = None) -> FrigateSyncReport:
+        """Restart Frigate now (e.g. plates were saved earlier without a restart)."""
+        if not self._frigate.is_configured:
+            return FrigateSyncReport(SyncStatus.SKIPPED, "Frigate base URL is not configured")
+        async with self._lock:
+            try:
+                await self._frigate.restart()
+            except FrigateSyncError as exc:
+                _log.warning("frigate_restart_failed", error=str(exc))
+                return FrigateSyncReport(SyncStatus.FAILED, str(exc))
+        async with self._uow_factory() as uow:
+            await uow.audit.record(
+                NewAuditLog(
+                    action=AuditAction.FRIGATE_RESTARTED,
+                    actor_id=actor_id,
+                    notes="manual restart request",
+                )
+            )
+        return FrigateSyncReport(SyncStatus.OK, restarted=True)
 
     async def import_from_frigate(self, *, actor_id: int | None = None) -> FrigateSyncReport:
         return await self._run(actor_id, do_import=True, do_export=False)
@@ -83,6 +113,7 @@ class FrigateSyncService:
         imported = None
         skipped: tuple[str, ...] = ()
         exported = unlabeled = already = 0
+        restarted = False
         if do_import:
             known = await self._frigate.read()
             records, skipped = records_from_known_plates(known)
@@ -94,7 +125,12 @@ class FrigateSyncService:
                 plates = await uow.plates.all()
             wanted, unlabeled = wanted_known_plates(plates)
             if wanted:
-                exported = await self._frigate.add(wanted)
+                # Read the flag now (not at boot): it is edited live from the UI, and may
+                # have been changed by another pod.
+                async with self._uow_factory() as uow:
+                    restart = (await uow.config.get_frigate()).restart_after_change
+                exported = await self._frigate.add(wanted, restart=restart)
+                restarted = restart and exported > 0
             already = sum(len(v) for v in wanted.values()) - exported
         report = FrigateSyncReport(
             SyncStatus.OK,
@@ -103,6 +139,7 @@ class FrigateSyncService:
             skipped_entries=skipped,
             unlabeled=unlabeled,
             already_in_frigate=already,
+            restarted=restarted,
         )
         if report.exported or (imported and imported.changed):
             async with self._uow_factory() as uow:
