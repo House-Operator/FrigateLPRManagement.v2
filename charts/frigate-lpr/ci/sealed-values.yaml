@@ -11,6 +11,12 @@ image:
   repository: ghcr.io/example/frigate-lpr
   tag: "0.0.0-ci"
 
+# Private registry: the chart renders the pull secret as a SealedSecret (release namespace).
+imagePullSecrets:
+  - name: ghcr-pull
+sealedImagePullSecrets:
+  ghcr-pull: AgBci
+
 httpRoute:
   enabled: true
   hostname: lpr.example.com
