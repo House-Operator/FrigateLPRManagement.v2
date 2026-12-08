@@ -154,7 +154,7 @@ jobs:
         run: |
           helm template t "$CHART" --values "$CHART/ci/split-values.yaml" --namespace lpr \
             | kubeconform -ignore-missing-schemas -kubernetes-version 1.30.0 -summary -strict
-      - name: Render + validate (existing Secret, mounted as files)
+      - name: Render + validate (existing Secret mounted as files, sealed pull secret)
         run: |
           helm template t "$CHART" --values "$CHART/ci/sealed-values.yaml" --namespace lpr \
             > sealed.yaml
@@ -165,6 +165,14 @@ jobs:
           fi
           if grep -nE 'secretRef:|secretKeyRef:' sealed.yaml; then
             echo "::error::secrets injected as env in files mode"; exit 1
+          fi
+          # The sealed pull secret lands in the release namespace with strict scope.
+          helm template t "$CHART" --values "$CHART/ci/sealed-values.yaml" --namespace lpr \
+            --show-only templates/sealed-image-pull-secrets.yaml > pull-secret.yaml
+          [ "$(grep -c 'namespace: "lpr"' pull-secret.yaml)" -eq 2 ] \
+            || { echo "::error::sealed pull secret not rendered into the release namespace"; exit 1; }
+          if grep -q 'cluster-wide' pull-secret.yaml; then
+            echo "::error::sealed pull secret must use strict scope"; exit 1
           fi
       - name: Released-chart stamping (no image.tag needed once stamped)
         run: |

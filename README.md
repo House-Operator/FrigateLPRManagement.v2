@@ -133,6 +133,29 @@ changes (e.g. with [Reloader](https://github.com/stakater/Reloader) via `podAnno
 The same mechanism works outside Kubernetes: set `SECRETS_DIR` to any directory of
 `<SETTING_NAME>` files (Docker/Swarm secrets). Real environment variables still win.
 
+### Image pull secret (sealed, in the release namespace)
+
+For a private registry the chart can render the pull secret as well: each
+`sealedImagePullSecrets` entry becomes a SealedSecret of type `kubernetes.io/dockerconfigjson`
+in the release namespace. It uses strict scope (no `cluster-wide` annotation), so seal the
+value for exactly that Secret name and namespace:
+
+```yaml
+# values.yaml
+imagePullSecrets:
+  - name: ghcr-pull
+sealedImagePullSecrets:
+  ghcr-pull: AgB...          # the sealed .dockerconfigjson
+```
+
+```bash
+read -rs GH_TOKEN   # read:packages token; kept off argv and out of shell history
+printf '%s' "$GH_TOKEN" \
+  | jq -Rcj --arg user "$GH_USER" \
+      '{auths: {"ghcr.io": {username: $user, password: ., auth: ("\($user):\(.)" | @base64)}}}' \
+  | kubeseal --raw --scope strict --namespace lpr --name ghcr-pull --from-file=/dev/stdin
+```
+
 ## Observability
 
 `GET /metrics` (bearer token — see `METRICS_TOKEN`) exposes Prometheus metrics:

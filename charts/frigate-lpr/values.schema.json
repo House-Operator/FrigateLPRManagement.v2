@@ -40,6 +40,13 @@
         "repository"
       ]
     },
+    "sealedImagePullSecrets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "persistence": {
       "type": "object",
       "properties": {

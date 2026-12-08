@@ -23,6 +23,11 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
+# Pull secrets rendered as SealedSecrets into the release namespace (needs the sealed-secrets
+# controller): `<Secret name>: <sealed .dockerconfigjson>`. Strict scope: seal each value for
+# exactly that name in the release namespace, then list the name under imagePullSecrets.
+# See templates/_sealed-image-pull-secrets.tpl.
+sealedImagePullSecrets: {}
 
 nameOverride: ""
 fullnameOverride: ""
