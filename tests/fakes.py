@@ -169,7 +169,10 @@ class FakeStorage:
         return StoredSnapshot(storage_path=path, size_bytes=len(data), mime_type=mime_type)
 
     async def load(self, storage_path: str) -> bytes:
-        return self.saved[storage_path]
+        try:
+            return self.saved[storage_path]
+        except KeyError:
+            raise FileNotFoundError(storage_path) from None
 
     async def delete(self, storage_path: str) -> None:
         self.saved.pop(storage_path, None)
