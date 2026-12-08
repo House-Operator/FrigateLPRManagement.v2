@@ -82,9 +82,10 @@ app:
     # Import Frigate's lpr.known_plates into the DB, then add DB plates Frigate lacks,
     # each time the ingest/monolith pod starts. Opt-in; the Plates page can sync on demand.
     syncOnStartup: false
-    # saveonly = write Frigate's config (applies on its next restart);
-    # restart  = also restart Frigate, only when plates were actually added.
-    configSaveOption: saveonly
+    # Seconds to wait after a plate is added/edited before pushing it to Frigate, so a batch
+    # of edits is one push (and at most one Frigate restart). Whether to push, the scheduled
+    # sync and "restart Frigate" are runtime settings: Settings -> Frigate in the UI.
+    pushDebounceSeconds: 20
   rateLimit:
     loginPerMinute: 5
     garageMinIntervalS: 3

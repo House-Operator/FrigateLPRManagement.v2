@@ -115,13 +115,11 @@ class FrigateKnownPlatesClient:
         self,
         *,
         base_url_source: Callable[[], str | None],
-        save_option: SaveOption = "saveonly",
         timeout_s: float = 10.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._transport = transport
         self._base_url_source = base_url_source
-        self._save_option = save_option
         self._timeout = timeout_s
 
     @property
@@ -133,7 +131,7 @@ class FrigateKnownPlatesClient:
         _, data = self._parse(await self._fetch_raw())
         return read_known_plates(data)
 
-    async def add(self, wanted: Mapping[str, Sequence[str]]) -> int:
+    async def add(self, wanted: Mapping[str, Sequence[str]], *, restart: bool = False) -> int:
         original = await self._fetch_raw()
         yml, data = self._parse(original)
         before = _without_known_plates(_plain(data))
@@ -153,9 +151,25 @@ class FrigateKnownPlatesClient:
         if got:
             raise FrigateSyncError("refusing to save: self-check could not find added plates")
 
-        await self._save(updated)
-        _log.info("frigate_known_plates_written", added=count, option=self._save_option)
+        option: SaveOption = "restart" if restart else "saveonly"
+        await self._save(updated, option)
+        _log.info("frigate_known_plates_written", added=count, option=option)
         return count
+
+    async def restart(self) -> None:
+        url = f"{self._base()}/api/restart"
+        try:
+            async with httpx.AsyncClient(
+                timeout=self._timeout, transport=self._transport
+            ) as client:
+                resp = await client.post(url)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise FrigateSyncError(f"cannot restart Frigate: {type(exc).__name__}") from exc
+        if resp.status_code >= 400:
+            raise FrigateSyncError(
+                f"Frigate refused to restart (HTTP {resp.status_code}): {resp.text[:200]}"
+            )
+        _log.info("frigate_restart_requested")
 
     # -- internals ----------------------------------------------------------
     def _base(self) -> str:
@@ -214,7 +228,7 @@ class FrigateKnownPlatesClient:
             )
         return yml, data
 
-    async def _save(self, text: str) -> None:
+    async def _save(self, text: str, option: SaveOption) -> None:
         url = f"{self._base()}/api/config/save"
         try:
             async with httpx.AsyncClient(
@@ -222,7 +236,7 @@ class FrigateKnownPlatesClient:
             ) as client:
                 resp = await client.post(
                     url,
-                    params={"save_option": self._save_option},
+                    params={"save_option": option},
                     content=text.encode(),
                     headers={"Content-Type": "text/plain"},
                 )

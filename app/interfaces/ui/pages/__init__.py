@@ -648,6 +648,23 @@ def register_pages() -> None:
             if ok:
                 await refresh()
 
+        def confirm_restart() -> None:
+            with ui.dialog() as dialog, ui.card():
+                ui.label("Restart Frigate now?").classes("font-semibold")
+                ui.label(
+                    "Detection and recording are interrupted while it restarts. Use this to "
+                    "load plates that were saved to Frigate's config without a restart."
+                ).classes("text-sm")
+
+                async def do_restart() -> None:
+                    dialog.close()
+                    await run_frigate(container.frigate_sync.restart_frigate)
+
+                with ui.row().classes("justify-end w-full"):
+                    ui.button("Cancel", on_click=dialog.close).props("flat")
+                    ui.button("Restart", on_click=do_restart).props("color=negative")
+            dialog.open()
+
         if user.role.satisfies(Role.ADMIN):
             with ui.row().classes("gap-2 items-center"):
                 ui.button("Export JSON", icon="download", on_click=export_json).props("flat")
@@ -664,6 +681,7 @@ def register_pages() -> None:
                         "Export to Frigate",
                         on_click=lambda: run_frigate(container.frigate_sync.export_to_frigate),
                     )
+                    ui.item("Restart Frigate…", on_click=confirm_restart)
         if user.role.satisfies(Role.OPERATOR):
             table.on("edit", handle_edit)
             table.on("delete", handle_delete)

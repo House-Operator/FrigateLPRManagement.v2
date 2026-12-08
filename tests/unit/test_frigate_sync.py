@@ -86,6 +86,8 @@ class _FakeFrigate:
         self.json_as_plain = json_as_plain  # JSON-encoded string, but Content-Type: text/plain
         self.save_status = save_status
         self.saves: list[tuple[str, str]] = []
+        self.restarts = 0
+        self.restart_status = 200
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/config/raw":
@@ -101,6 +103,9 @@ class _FakeFrigate:
             if self.save_status == 200:
                 self.text = request.content.decode()
             return httpx.Response(self.save_status, text="bad config")
+        if request.url.path == "/api/restart" and request.method == "POST":
+            self.restarts += 1
+            return httpx.Response(self.restart_status, text="no")
         return httpx.Response(404)
 
 
@@ -119,8 +124,8 @@ def _load(text: str) -> dict[str, object]:
 @pytest.mark.parametrize("mode", ["plain", "json", "json_as_plain"])
 async def test_add_preserves_everything_else(mode: str) -> None:
     fr = _FakeFrigate(CONFIG, as_json=mode == "json", json_as_plain=mode == "json_as_plain")
-    n = await _client(fr, save_option="restart").add(
-        {"wife'scar": ["ABC1234", "NEW1"], "bmwx1": ["CB8789PE"]}
+    n = await _client(fr).add(
+        {"wife'scar": ["ABC1234", "NEW1"], "bmwx1": ["CB8789PE"]}, restart=True
     )
     assert n == 2  # ABC1234 already present (as "ABC-1234"), deduped
     option, saved = fr.saves[0]
@@ -154,6 +159,34 @@ async def test_add_creates_missing_sections(text: str) -> None:
     assert new["lpr"]["known_plates"] == {"neighbors": ["EA8919AE"]}  # type: ignore[index]
     if "enabled" in text:
         assert new["lpr"]["enabled"] is True  # type: ignore[index]
+
+
+async def test_add_saves_without_restart_by_default() -> None:
+    fr = _FakeFrigate(CONFIG)
+    await _client(fr).add({"n": ["AB1"]})
+    assert fr.saves[0][0] == "saveonly"
+
+
+async def test_restart_posts_to_the_restart_endpoint() -> None:
+    fr = _FakeFrigate(CONFIG)
+    await _client(fr).restart()
+    assert fr.restarts == 1 and fr.saves == []
+
+
+async def test_restart_refused_or_unreachable_is_a_sync_error() -> None:
+    fr = _FakeFrigate(CONFIG)
+    fr.restart_status = 500
+    with pytest.raises(FrigateSyncError, match="refused to restart"):
+        await _client(fr).restart()
+
+    def boom(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    down = FrigateKnownPlatesClient(
+        base_url_source=lambda: "http://frigate:5000", transport=httpx.MockTransport(boom)
+    )
+    with pytest.raises(FrigateSyncError, match="cannot restart"):
+        await down.restart()
 
 
 async def test_add_is_noop_when_nothing_missing() -> None:
@@ -210,6 +243,8 @@ class _MemoryFrigate:
         self._configured = configured
         self.fail = False
         self.writes = 0
+        self.restart_flags: list[bool] = []  # the ``restart`` argument of each add()
+        self.restarts = 0
 
     @property
     def is_configured(self) -> bool:
@@ -220,7 +255,13 @@ class _MemoryFrigate:
             raise FrigateSyncError("down")
         return dict(self.known)
 
-    async def add(self, wanted: Mapping[str, Sequence[str]]) -> int:
+    async def restart(self) -> None:
+        if self.fail:
+            raise FrigateSyncError("down")
+        self.restarts += 1
+
+    async def add(self, wanted: Mapping[str, Sequence[str]], *, restart: bool = False) -> int:
+        self.restart_flags.append(restart)
         missing = missing_known_plates(self.known, wanted)
         for label, plates in missing.items():
             self.known[label] = (*self.known.get(label, ()), *plates)

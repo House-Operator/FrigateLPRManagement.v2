@@ -162,12 +162,10 @@
             "syncOnStartup": {
               "type": "boolean"
             },
-            "configSaveOption": {
-              "type": "string",
-              "enum": [
-                "saveonly",
-                "restart"
-              ]
+            "pushDebounceSeconds": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 600
             }
           }
         },

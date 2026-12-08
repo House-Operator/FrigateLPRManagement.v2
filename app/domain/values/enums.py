@@ -53,6 +53,14 @@ class GarageActionStatus(StrEnum):
     SKIPPED = "skipped"
 
 
+class SyncDirection(StrEnum):
+    """Which way an automatic Frigate plate sync moves data."""
+
+    BOTH = "both"
+    TO_FRIGATE = "to_frigate"  # app DB -> Frigate known_plates
+    FROM_FRIGATE = "from_frigate"  # Frigate known_plates -> app DB
+
+
 class AuditAction(StrEnum):
     """Audit-log action names (the activity filter derives from this enum)."""
 
@@ -65,6 +73,7 @@ class AuditAction(StrEnum):
     PLATES_IMPORTED = "plates_imported"
     PLATES_EXPORTED = "plates_exported"
     PLATES_FRIGATE_SYNC = "plates_frigate_sync"
+    FRIGATE_RESTARTED = "frigate_restarted"
     USER_CREATED = "user_created"
     USER_UPDATED = "user_updated"
     USER_DELETED = "user_deleted"

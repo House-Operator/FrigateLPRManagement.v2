@@ -91,6 +91,20 @@ async def test_mqtt_connection(
     return ConnectionTestOut(ok=result.ok, detail=result.detail)
 
 
+def _frigate_from(body: FrigateConfigIn) -> FrigateConfig:
+    return FrigateConfig(
+        recognition_topic=body.recognition_topic,
+        frigate_base_url=body.frigate_base_url,
+        cameras=tuple(CameraFilter(name=cam.name, min_score=cam.min_score) for cam in body.cameras),
+        global_min_score=body.global_min_score,
+        auto_sync_enabled=body.auto_sync_enabled,
+        auto_sync_direction=body.auto_sync_direction,
+        auto_sync_interval_minutes=body.auto_sync_interval_minutes,
+        push_on_plate_change=body.push_on_plate_change,
+        restart_after_change=body.restart_after_change,
+    )
+
+
 @router.get("/frigate", response_model=FrigateConfigOut)
 async def get_frigate(
     user: RequireAdmin, container: Annotated[Container, Depends(get_container)]
@@ -102,6 +116,11 @@ async def get_frigate(
         frigate_base_url=c.frigate_base_url,
         cameras=[{"name": cam.name, "min_score": cam.min_score} for cam in c.cameras],
         global_min_score=c.global_min_score,
+        auto_sync_enabled=c.auto_sync_enabled,
+        auto_sync_direction=c.auto_sync_direction,
+        auto_sync_interval_minutes=c.auto_sync_interval_minutes,
+        push_on_plate_change=c.push_on_plate_change,
+        restart_after_change=c.restart_after_change,
     )
 
 
@@ -111,12 +130,7 @@ async def put_frigate(
     user: RequireAdmin,
     container: Annotated[Container, Depends(get_container)],
 ) -> FrigateConfigOut:
-    new_config = FrigateConfig(
-        recognition_topic=body.recognition_topic,
-        frigate_base_url=body.frigate_base_url,
-        cameras=tuple(CameraFilter(name=cam.name, min_score=cam.min_score) for cam in body.cameras),
-        global_min_score=body.global_min_score,
-    )
+    new_config = _frigate_from(body)
     await container.validate_frigate_config(new_config)  # raises ConfigError -> 400, not saved
     async with container.uow_factory() as uow:
         await uow.config.set_frigate(new_config)
@@ -130,16 +144,7 @@ async def test_frigate_connection(
     user: RequireAdmin,
     container: Annotated[Container, Depends(get_container)],
 ) -> ConnectionTestOut:
-    result = await container.test_frigate_connection(
-        FrigateConfig(
-            recognition_topic=body.recognition_topic,
-            frigate_base_url=body.frigate_base_url,
-            cameras=tuple(
-                CameraFilter(name=cam.name, min_score=cam.min_score) for cam in body.cameras
-            ),
-            global_min_score=body.global_min_score,
-        )
-    )
+    result = await container.test_frigate_connection(_frigate_from(body))
     return ConnectionTestOut(ok=result.ok, detail=result.detail)
 
 

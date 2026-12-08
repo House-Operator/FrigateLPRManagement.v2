@@ -8,9 +8,15 @@ from nicegui import ui
 
 from app.container import Container
 from app.domain.models.audit import NewAuditLog
-from app.domain.models.config import EsphomeConfig, FrigateConfig, MqttConfig
+from app.domain.models.config import (
+    MAX_AUTO_SYNC_INTERVAL_MIN,
+    MIN_AUTO_SYNC_INTERVAL_MIN,
+    EsphomeConfig,
+    FrigateConfig,
+    MqttConfig,
+)
 from app.domain.models.user import User
-from app.domain.values.enums import AuditAction, Role
+from app.domain.values.enums import AuditAction, Role, SyncDirection
 from app.domain.values.results import DomainError
 from app.domain.values.tuning import CameraFilter
 from app.interfaces.ui.auth import current_session
@@ -182,6 +188,48 @@ async def _frigate_panel(container: Container, actor: User) -> None:
 
         ui.button("Add Camera", on_click=add_cam).props("flat color=primary")
 
+        ui.separator()
+        ui.label("Plate sync with Frigate").classes("font-semibold")
+        ui.label(
+            "Keeps the plates here and Frigate's lpr.known_plates in step. Additive only: "
+            "neither side's deletions are copied, and nothing already in Frigate is changed."
+        ).classes("text-sm text-gray-500")
+        auto_sync = ui.switch("Sync automatically on a schedule", value=cfg.auto_sync_enabled)
+        with ui.row().classes("items-center gap-4"):
+            direction = ui.select(
+                {
+                    SyncDirection.BOTH.value: "Both ways",
+                    SyncDirection.TO_FRIGATE.value: "App → Frigate only",
+                    SyncDirection.FROM_FRIGATE.value: "Frigate → App only",
+                },
+                value=cfg.auto_sync_direction.value,
+                label="Direction",
+            ).classes("w-56")
+            interval = ui.number(
+                "Every (minutes)",
+                value=cfg.auto_sync_interval_minutes,
+                min=MIN_AUTO_SYNC_INTERVAL_MIN,
+                max=MAX_AUTO_SYNC_INTERVAL_MIN,
+                step=1,
+                format="%.0f",
+            ).classes("w-40")
+        push_on_change = ui.switch(
+            "Push a plate to Frigate shortly after it is added or edited",
+            value=cfg.push_on_plate_change,
+        )
+        restart_after = ui.switch(
+            "Restart Frigate whenever plates are added to its config",
+            value=cfg.restart_after_change,
+        )
+        ui.label(
+            "A restart briefly interrupts Frigate's detection and recording. Several plates "
+            "added close together are pushed (and restarted) once."
+        ).classes("text-sm text-gray-500")
+
+        def _interval_minutes() -> int:
+            raw = int(interval.value or MIN_AUTO_SYNC_INTERVAL_MIN)
+            return max(MIN_AUTO_SYNC_INTERVAL_MIN, min(MAX_AUTO_SYNC_INTERVAL_MIN, raw))
+
         async def save_frigate() -> None:
             try:
                 new_config = FrigateConfig(
@@ -192,6 +240,11 @@ async def _frigate_panel(container: Container, actor: User) -> None:
                         r.to_filter() for r in cam_rows if (r.name_in.value or "").strip()
                     ),
                     global_min_score=float(global_score.value or 0.0),
+                    auto_sync_enabled=bool(auto_sync.value),
+                    auto_sync_direction=SyncDirection(direction.value),
+                    auto_sync_interval_minutes=_interval_minutes(),
+                    push_on_plate_change=bool(push_on_change.value),
+                    restart_after_change=bool(restart_after.value),
                 )
                 ui.notify("Validating Frigate connection…", type="ongoing", timeout=3000)
                 await container.validate_frigate_config(new_config)  # fails => not saved
