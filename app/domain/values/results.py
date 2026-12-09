@@ -41,6 +41,14 @@ class MalformedEvent(DomainError):
     """An ingest payload failed validation and was rejected."""
 
 
+class IgnoredEvent(DomainError):
+    """A well-formed Frigate message that is not for us (e.g. ``type: face``) — skip quietly."""
+
+    def __init__(self, event_type: str) -> None:
+        super().__init__(f"not an LPR event: {event_type!r}")
+        self.event_type = event_type
+
+
 class PlateAlreadyExists(DomainError):
     """A plate with the same normalized number already exists."""
 

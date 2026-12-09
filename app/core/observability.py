@@ -25,6 +25,12 @@ events_dropped = Counter(
 events_malformed = Counter(
     "lpr_events_malformed_total", "Events rejected as malformed", registry=REGISTRY
 )
+events_ignored = Counter(
+    "lpr_events_ignored_total",
+    "Well-formed Frigate updates that are not LPR events (e.g. face), by type",
+    ["type"],
+    registry=REGISTRY,
+)
 door_commands = Counter(
     "lpr_door_commands_total",
     "Garage commands issued, by source and outcome",
