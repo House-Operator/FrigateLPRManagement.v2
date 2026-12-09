@@ -16,11 +16,11 @@ from collections.abc import Callable
 
 import aiomqtt
 
-from app.core.observability import events_malformed, get_logger
+from app.core.observability import events_ignored, events_malformed, get_logger
 from app.domain.models.config import FrigateConfig, MqttConfig
 from app.domain.services.ingest import IngestRecognition
 from app.domain.values.frigate import FrigateEvent
-from app.domain.values.results import MalformedEvent
+from app.domain.values.results import IgnoredEvent, MalformedEvent
 from app.infrastructure.frigate.snapshot import MqttSnapshotCache
 from app.infrastructure.tasks.supervisor import TaskSupervisor
 
@@ -34,6 +34,14 @@ _SNAPSHOT_WILDCARD = "frigate/+/+/snapshot"
 def desired_subscriptions(frigate: FrigateConfig) -> list[str]:
     """Topics to subscribe to — the single source of truth for startup + reload."""
     return [frigate.recognition_topic, _SNAPSHOT_WILDCARD]
+
+
+_KNOWN_IGNORED_TYPES = frozenset({"face", "classification", "audio", "object"})
+
+
+def _ignored_type_label(event_type: str) -> str:
+    """Bounded metric label: a broker can send any string, a label per string would leak."""
+    return event_type if event_type in _KNOWN_IGNORED_TYPES else "other"
 
 
 class MqttIngest:
@@ -143,7 +151,15 @@ class MqttIngest:
             return
         try:
             data = json.loads(payload if isinstance(payload, bytes | bytearray | str) else b"{}")
+            if not isinstance(data, dict):  # valid JSON, wrong shape: a list/number/string
+                raise MalformedEvent(f"expected a JSON object, got {type(data).__name__}")
             event = FrigateEvent.from_frigate_payload(data)
+        except IgnoredEvent as ignored:
+            # Frigate also publishes face/classification/... updates on this topic. They are
+            # not malformed — count them (bounded label) and move on without a warning.
+            events_ignored.labels(_ignored_type_label(ignored.event_type)).inc()
+            _log.debug("mqtt_event_ignored", type=ignored.event_type)
+            return
         except (json.JSONDecodeError, MalformedEvent, TypeError) as exc:
             events_malformed.inc()
             _log.warning("mqtt_malformed_event", error=str(exc))

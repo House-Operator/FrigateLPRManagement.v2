@@ -162,7 +162,7 @@ printf '%s' "$GH_TOKEN" \
 
 | Metric | Labels | Meaning |
 |---|---|---|
-| `lpr_events_ingested_total`, `lpr_events_dropped_total{reason}`, `lpr_events_malformed_total` | | Frigate events accepted / filtered out / unparseable |
+| `lpr_events_ingested_total`, `lpr_events_dropped_total{reason}`, `lpr_events_malformed_total`, `lpr_events_ignored_total{type}` | | Frigate events accepted / filtered out / unparseable / valid but not LPR (e.g. `face`) |
 | `lpr_recognitions_total` | `result` = `plate_match`, `label_match`, `unknown` | How each accepted recognition resolved |
 | `lpr_plate_recognitions_total` | `plate`, `registered` = `true`/`false`, `via` = `text`/`label`/`none` | Recognitions per plate (registered or not) |
 | `lpr_label_recognitions_total` | `label` | Recognitions per label of the matched registered plate (a plate with 2 labels counts once in each) |

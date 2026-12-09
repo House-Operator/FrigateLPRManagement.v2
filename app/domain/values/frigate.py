@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.domain.values.results import MalformedEvent
+from app.domain.values.results import IgnoredEvent, MalformedEvent
 
 
 class FrigateEvent(BaseModel):
@@ -43,11 +43,16 @@ class FrigateEvent(BaseModel):
         """Build from a decoded Frigate ``tracked_object_update`` message.
 
         Frigate publishes LPR updates as ``{"type": "lpr", ...}`` with the plate
-        text, camera, recognized name, score and the tracked-object id. We only
-        accept ``type == 'lpr'``; anything else is malformed for our purposes.
+        text, camera, recognized name, score and the tracked-object id. The same topic
+        also carries other kinds of update (``face``, ``classification``, ...): those are
+        valid Frigate messages that simply aren't ours, so they raise ``IgnoredEvent``
+        (skipped quietly). A missing or non-string ``type`` is a ``MalformedEvent``.
         """
-        if payload.get("type") != "lpr":
-            raise MalformedEvent(f"unexpected message type: {payload.get('type')!r}")
+        event_type = payload.get("type")
+        if not isinstance(event_type, str):
+            raise MalformedEvent(f"unexpected message type: {event_type!r}")
+        if event_type != "lpr":
+            raise IgnoredEvent(event_type)
         plate = payload.get("plate") or payload.get("sub_label") or ""
         camera = payload.get("camera") or ""
         event_id = payload.get("id") or payload.get("event_id") or ""
