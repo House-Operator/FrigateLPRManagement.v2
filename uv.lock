@@ -6,6 +6,9 @@ resolution-markers = [
     "platform_machine != 'x86_64' or sys_platform != 'darwin'",
 ]
 
+[manifest]
+constraints = [{ name = "cryptography", specifier = ">=51" }]
+
 [[package]]
 name = "aioesphomeapi"
 version = "45.6.2"
