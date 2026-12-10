@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 from asgi_lifespan import LifespanManager
 from cryptography.fernet import Fernet
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, MockTransport, Request, Response
 from tests.conftest import require_database_url
 
 from app.domain.models.config import FrigateConfig
@@ -431,20 +431,18 @@ async def test_restart_endpoint_needs_admin_and_a_configured_frigate(running_app
 
 
 async def test_adding_a_plate_pushes_to_frigate_and_restarts_it(running_app: object) -> None:
-    import httpx  # noqa: PLC0415
-
     saves: list[tuple[str, str]] = []
 
-    def fake_frigate(request: httpx.Request) -> httpx.Response:
+    def fake_frigate(request: Request) -> Response:
         if request.url.path == "/api/config/raw":
-            return httpx.Response(200, text="lpr:\n  known_plates: {}\n")
+            return Response(200, text="lpr:\n  known_plates: {}\n")
         if request.url.path == "/api/config/save":
             saves.append((request.url.params["save_option"], request.content.decode()))
-            return httpx.Response(200, json={"success": True})
-        return httpx.Response(404)
+            return Response(200, json={"success": True})
+        return Response(404)
 
     container = running_app.state.container  # type: ignore[attr-defined]
-    container.frigate_known_plates._transport = httpx.MockTransport(fake_frigate)
+    container.frigate_known_plates._transport = MockTransport(fake_frigate)
     container.frigate_auto_sync._debounce_s = 0.0
     async with container.uow_factory() as uow:
         await uow.config.set_frigate(

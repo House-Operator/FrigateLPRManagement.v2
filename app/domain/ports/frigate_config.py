@@ -8,7 +8,8 @@ from typing import Protocol
 
 class FrigateKnownPlatesPort(Protocol):
     @property
-    def is_configured(self) -> bool: ...
+    def is_configured(self) -> bool:
+        raise NotImplementedError
 
     async def read(self) -> dict[str, tuple[str, ...]]:
         """Current ``known_plates`` ({} when absent). Raises ``FrigateSyncError``."""

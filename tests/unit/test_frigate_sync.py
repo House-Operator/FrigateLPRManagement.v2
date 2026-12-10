@@ -11,6 +11,7 @@ import httpx
 import pytest
 from ruamel.yaml import YAML
 from tests.fakes import FakeCache, FakeClock, FakeUnitOfWorkFactory
+from tests.unit.test_plate_transfer import _user
 
 from app.container import Container
 from app.domain.models.config import FrigateConfig
@@ -22,8 +23,10 @@ from app.domain.policies.known_plates import (
 from app.domain.services.frigate_sync_service import FrigateSyncService
 from app.domain.services.plate_service import PlateService
 from app.domain.services.plate_transfer_service import PlateTransferService
-from app.domain.values.plate_transfer import SyncStatus
+from app.domain.values.enums import Role
+from app.domain.values.plate_transfer import PlateRecord, SyncStatus
 from app.domain.values.results import ConfigError, FrigateSyncError
+from app.infrastructure.connectivity import ConnectionTestResult
 from app.infrastructure.frigate.known_plates import FrigateKnownPlatesClient
 
 CONFIG = """\
@@ -325,7 +328,6 @@ async def test_disabled_and_unlabelled_plates_are_not_exported(
 ) -> None:
     fr = _MemoryFrigate(None)
     svc = _sync(uow_factory, fr)
-    from app.domain.values.plate_transfer import PlateRecord  # noqa: PLC0415
 
     await svc._transfer.apply_records(
         [
@@ -346,7 +348,6 @@ async def test_disabled_and_unlabelled_plates_are_not_exported(
 async def test_saving_frigate_config_fails_when_connection_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.infrastructure.connectivity import ConnectionTestResult  # noqa: PLC0415
 
     async def fake_test(_cfg: FrigateConfig) -> ConnectionTestResult:
         return ConnectionTestResult(False, "refused")
@@ -375,7 +376,6 @@ async def test_overlap_between_db_and_frigate_is_deduplicated(
     uow_factory: FakeUnitOfWorkFactory,
 ) -> None:
     """Same plate written differently on each side (separators, case, label case)."""
-    from app.domain.values.plate_transfer import PlateRecord  # noqa: PLC0415
 
     fr = _MemoryFrigate({"Neighbors": ("ea 8919-ae", "CB2691PB"), "BMWX1": ("cb8789pe",)})
     svc = _sync(uow_factory, fr)
@@ -419,7 +419,6 @@ async def test_same_plate_under_two_frigate_names_is_one_db_plate(
 
 # -- JSON import reconciles with Frigate -------------------------------------
 def _json(*plates: dict[str, object]) -> bytes:
-    import json  # noqa: PLC0415
 
     return json.dumps({"version": 1, "plates": list(plates)}).encode()
 
@@ -427,9 +426,6 @@ def _json(*plates: dict[str, object]) -> bytes:
 async def test_json_import_is_deduplicated_against_frigate(
     uow_factory: FakeUnitOfWorkFactory,
 ) -> None:
-    from tests.unit.test_plate_transfer import _user  # noqa: PLC0415
-
-    from app.domain.values.enums import Role  # noqa: PLC0415
 
     fr = _MemoryFrigate({"Neighbors": ("ea 8919-ae",)})
     svc = _sync(uow_factory, fr)
@@ -450,9 +446,6 @@ async def test_json_import_is_deduplicated_against_frigate(
 async def test_json_import_survives_frigate_failure_and_can_skip_it(
     uow_factory: FakeUnitOfWorkFactory,
 ) -> None:
-    from tests.unit.test_plate_transfer import _user  # noqa: PLC0415
-
-    from app.domain.values.enums import Role  # noqa: PLC0415
 
     admin = _user(1, Role.ADMIN)
     fr = _MemoryFrigate(None)
