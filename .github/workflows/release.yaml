@@ -26,7 +26,7 @@ env:
   CHART_REGISTRY: oci://ghcr.io/house-operator/charts
   HELM_VERSION: "v3.22.2"
   # sha256 of the pinned tool tarballs (from the publishers' checksum files).
-  HELM_SHA256: "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179"
+  HELM_SHA256: "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd"
   TRIVY_VERSION: "0.77.0"
   TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
 
