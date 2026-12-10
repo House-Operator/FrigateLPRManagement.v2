@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.9@sha256:fe40cf4e92cd0c467be2cfc30657a680ae2398318afd50b0c80585784c604f28
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # ---------------------------------------------------------------------------
 # Multi-stage build. Builder resolves the locked venv; runtime is Google
 # distroless python3 (debian 13): no shell, no pip/apt, minimal attack surface,
