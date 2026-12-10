@@ -17,6 +17,9 @@ down_revision: str | None = "0001_baseline"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# Alembic reads these by name; listing them marks them as intentionally public.
+__all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
+
 
 def upgrade() -> None:
     # 0001_baseline uses Base.metadata.create_all(), which includes PasskeyORM on

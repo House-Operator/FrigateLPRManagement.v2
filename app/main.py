@@ -11,8 +11,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from nicegui import app as nicegui_app
-from nicegui import ui
+from nicegui import app as nicegui_app, ui
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.container import Container

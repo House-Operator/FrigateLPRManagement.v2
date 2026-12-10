@@ -29,21 +29,26 @@ class UnitOfWork(Protocol):
     outbox: OutboxPort
     passkeys: PasskeyRepoPort
 
-    async def __aenter__(self) -> UnitOfWork: ...
+    async def __aenter__(self) -> UnitOfWork:
+        raise NotImplementedError
 
     async def __aexit__(
         self,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
         tb: TracebackType | None,
-    ) -> None: ...
+    ) -> None:
+        raise NotImplementedError
 
-    async def commit(self) -> None: ...
+    async def commit(self) -> None:
+        raise NotImplementedError
 
-    async def rollback(self) -> None: ...
+    async def rollback(self) -> None:
+        raise NotImplementedError
 
 
 class UnitOfWorkFactory(Protocol):
     """Creates a fresh request/event-scoped Unit-of-Work."""
 
-    def __call__(self) -> UnitOfWork: ...
+    def __call__(self) -> UnitOfWork:
+        raise NotImplementedError

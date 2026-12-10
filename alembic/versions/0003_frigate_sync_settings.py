@@ -17,6 +17,9 @@ down_revision: str | None = "0002_add_passkeys"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# Alembic reads these by name; listing them marks them as intentionally public.
+__all__ = ["branch_labels", "depends_on", "down_revision", "revision"]
+
 _TABLE = "frigate_config"
 
 

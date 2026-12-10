@@ -16,26 +16,26 @@ class GarageCoverPort(Protocol):
     """
 
     @property
-    def is_configured(self) -> bool: ...
+    def is_configured(self) -> bool:
+        raise NotImplementedError
 
-    async def open(self) -> None: ...
+    async def open(self) -> None:
+        raise NotImplementedError
 
-    async def close(self) -> None: ...
+    async def close(self) -> None:
+        raise NotImplementedError
 
-    async def stop(self) -> None: ...
+    async def stop(self) -> None:
+        raise NotImplementedError
 
     async def get_snapshot(self) -> DoorSnapshot:
         """Return the current typed door state/position."""
-        ...
 
     async def status(self) -> CoverStatus:
         """Return a richer status snapshot for the UI/API."""
-        ...
 
     async def reload(self, config: EsphomeConfig) -> None:
         """Atomically re-point the adapter at a new device configuration."""
-        ...
 
     async def aclose(self) -> None:
         """Disconnect and release device resources."""
-        ...

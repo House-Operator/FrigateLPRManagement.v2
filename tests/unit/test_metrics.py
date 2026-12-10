@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -29,7 +30,7 @@ from app.domain.values.enums import DoorState, OpenSource
 from app.domain.values.frigate import FrigateEvent
 from app.domain.values.plate import CachedPlate
 from app.domain.values.tuning import CameraFilter, EventFilterPolicy
-from app.interfaces.api.metrics_middleware import HttpMetricsMiddleware
+from app.interfaces.api.metrics_middleware import HttpMetricsMiddleware, _route_template
 
 
 def _value(name: str, **labels: str) -> float:
@@ -118,10 +119,6 @@ async def test_scrapes_and_probes_are_not_metered() -> None:
 
 
 def test_route_template_restores_the_router_prefix_without_leaking_param_values() -> None:
-    from types import SimpleNamespace  # noqa: PLC0415
-
-    from app.interfaces.api.metrics_middleware import _route_template  # noqa: PLC0415
-
     def scope(route: str | None, path: str) -> dict[str, object]:
         return {"route": SimpleNamespace(path=route) if route else None, "path": path}
 

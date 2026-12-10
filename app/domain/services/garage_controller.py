@@ -57,9 +57,11 @@ class GarageOutcomeSink(Protocol):
         source: OpenSource,
         normalized: str,
         actor_id: int | None = None,
-    ) -> None: ...
+    ) -> None:
+        raise NotImplementedError
 
-    async def record_close(self, *, actor_id: int | None = None) -> None: ...
+    async def record_close(self, *, actor_id: int | None = None) -> None:
+        raise NotImplementedError
 
 
 class _NullOutcomeSink:
