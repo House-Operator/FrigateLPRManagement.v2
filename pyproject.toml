@@ -51,6 +51,13 @@ dev = [
     "fakeredis>=2.26",
 ]
 
+# Never let the resolver fall back to a vulnerable `cryptography`. Newer releases ship no macOS
+# x86_64 wheel, so on a lock refresh uv otherwise adds a second, older fork (48.x) for that one
+# platform, which carries known HIGH CVEs (CVE-2026-69247 / -69249) and trips the Trivy gate.
+# With the floor, x86_64 macOS resolves the current release (built from the sdist).
+[tool.uv]
+constraint-dependencies = ["cryptography>=51"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
