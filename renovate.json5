@@ -1,0 +1,148 @@
+// Renovate keeps EVERYTHING pinned in this repo current: Python deps (pyproject.toml + uv.lock),
+// GitHub Actions (SHA-pinned), Dockerfile / compose / workflow-service images (digest-pinned),
+// the chart's bundled postgres/redis images, and the CLI tools pinned in the workflows.
+//
+// Needs the Renovate GitHub App (https://github.com/apps/renovate) installed on this repo.
+// It runs continuously but only OPENS update PRs inside the schedule below; vulnerability
+// fixes are exempt and open immediately. Nothing is auto-merged: every update is a PR that
+// must pass CI and be merged by a person.
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests", // keep `uses: x@<sha> # vX.Y.Z` pinned + comment refreshed
+    "docker:pinDigests", // keep every image pinned by digest
+  ],
+
+  timezone: "Europe/Sofia",
+  schedule: ["before 7am on monday"],
+  labels: ["dependencies"],
+  prConcurrentLimit: 10,
+  prHourlyLimit: 5,
+  rebaseWhen: "behind-base-branch",
+  dependencyDashboard: true,
+  dependencyDashboardTitle: "Dependency updates (Renovate)",
+  commitMessagePrefix: "deps:",
+
+  // uv.lock: refresh transitive pins even when no direct dependency changed.
+  lockFileMaintenance: {
+    enabled: true,
+    commitMessageAction: "refresh",
+    schedule: ["before 7am on monday"],
+  },
+
+  // Security fixes must not wait for Monday (e.g. a patched base-image libc).
+  vulnerabilityAlerts: {
+    enabled: true,
+    schedule: ["at any time"],
+    labels: ["dependencies", "security"],
+    commitMessagePrefix: "deps(security):",
+  },
+  osvVulnerabilityAlerts: true,
+
+  packageRules: [
+    {
+      description: "Python dependencies: one PR per run (same grouping as before)",
+      matchManagers: ["pep621"],
+      groupName: "python-deps",
+    },
+    {
+      description: "GitHub Actions: one PR per run",
+      matchManagers: ["github-actions"],
+      matchDatasources: ["github-tags", "github-releases"],
+      groupName: "github-actions",
+      commitMessagePrefix: "ci:",
+    },
+    {
+      description: "Container images (Dockerfile, compose, workflow services, chart values)",
+      matchDatasources: ["docker"],
+      commitMessagePrefix: "deps(docker):",
+    },
+
+    // ---- things we deliberately do NOT auto-bump --------------------------------------
+    {
+      description: "Stay on Python 3.13 (pyproject requires >=3.13,<3.14; uv sync has no 3.14 here). Digest refreshes and patch releases still flow.",
+      matchPackageNames: ["python"],
+      matchUpdateTypes: ["major", "minor"],
+      enabled: false,
+    },
+    {
+      description: "Datastore major versions need a data migration; digest + minor/patch refreshes still flow.",
+      matchPackageNames: ["postgres", "redis", "eclipse-mosquitto"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+    {
+      description: "The chart is written against Helm 3.",
+      matchDepNames: ["helm/helm"],
+      matchUpdateTypes: ["major"],
+      enabled: false,
+    },
+
+    // ---- tools pinned together with a SHA-256 of the release tarball --------------------
+    // Renovate can bump the version but not the checksum, so these PRs fail CI on purpose
+    // (`sha256sum -c`) until the matching *_SHA256 is updated in the same PR.
+    {
+      description: "CLI tools pinned with a tarball checksum",
+      matchDepNames: ["aquasecurity/trivy", "helm/helm", "yannh/kubeconform", "rhysd/actionlint"],
+      labels: ["dependencies", "needs-checksum"],
+      prBodyNotes: [
+        "**Checksum required.** Update the matching `*_SHA256` (and every other file pinning this tool, e.g. `security.yml` and `release.yaml` both pin Trivy and Helm) from the publisher's checksum file. CI fails on a mismatch by design.",
+      ],
+    },
+  ],
+
+  customManagers: [
+    {
+      customType: "regex",
+      description: "Bundled postgres/redis images in the Helm values (tag carries the digest)",
+      managerFilePatterns: ["/^charts/frigate-lpr/values\\.yaml$/"],
+      matchStrings: [
+        "repository: (?<depName>postgres|redis)\\n(?:\\s*#[^\\n]*\\n)*\\s*tag: \"(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\"",
+      ],
+      datasourceTemplate: "docker",
+    },
+    {
+      customType: "regex",
+      description: "uv pinned in CI",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: ["UV_VERSION: \"?(?<currentValue>[0-9][0-9.]*)\"?"],
+      depNameTemplate: "astral-sh/uv",
+      datasourceTemplate: "github-releases",
+    },
+    {
+      customType: "regex",
+      description: "Trivy pinned in workflows (release tags are vX.Y.Z, the pin has no v)",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: ["TRIVY_VERSION: \"?(?<currentValue>[0-9][0-9.]*)\"?"],
+      depNameTemplate: "aquasecurity/trivy",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v(?<version>.+)$",
+    },
+    {
+      customType: "regex",
+      description: "actionlint pinned in CI (release tags are vX.Y.Z, the pin has no v)",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: ["ACTIONLINT_VERSION: \"?(?<currentValue>[0-9][0-9.]*)\"?"],
+      depNameTemplate: "rhysd/actionlint",
+      datasourceTemplate: "github-releases",
+      extractVersionTemplate: "^v(?<version>.+)$",
+    },
+    {
+      customType: "regex",
+      description: "Helm pinned in workflows (pin keeps the v, like the tag)",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: ["HELM_VERSION: \"?(?<currentValue>v[0-9][0-9.]*)\"?"],
+      depNameTemplate: "helm/helm",
+      datasourceTemplate: "github-releases",
+    },
+    {
+      customType: "regex",
+      description: "kubeconform pinned in CI (pin keeps the v, like the tag)",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: ["KUBECONFORM_VERSION: \"?(?<currentValue>v[0-9][0-9.]*)\"?"],
+      depNameTemplate: "yannh/kubeconform",
+      datasourceTemplate: "github-releases",
+    },
+  ],
+}

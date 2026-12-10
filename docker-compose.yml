@@ -1,6 +1,6 @@
 # FrigateLPRManagement v2 — production-ish single-host stack.
 # One `app` process (FastAPI + NiceGUI UI + ingest + scheduler) + postgres + redis.
-# Images are pinned by digest (refreshed by Dependabot).
+# Images are pinned by digest (refreshed by Renovate, see renovate.json5).
 # DB/Redis ports are NOT published to the host (surface minimization, v1 gap).
 services:
   postgres:

@@ -303,8 +303,8 @@ postgresql:
   enabled: true
   image:
     repository: postgres
-    # Pinned by digest (tag kept for readability). Refresh deliberately; Dependabot
-    # does not scan chart values.
+    # Pinned by digest (tag kept for readability). Renovate refreshes it via a custom
+    # manager in renovate.json5.
     tag: "16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"
     pullPolicy: IfNotPresent
   auth:

@@ -4,7 +4,7 @@ name: Stale
 #   - stale          : mark then close inactive issues/PRs (actions/stale)
 #   - prune-branches : warn on then delete long-abandoned branches
 # Hosted runners, GITHUB_TOKEN only (no Vault). Actions are SHA-pinned with a
-# version comment so Dependabot (github-actions ecosystem) keeps them fresh.
+# version comment so Renovate (renovate.json5) keeps them fresh.
 # The schedule minute is off :00 to dodge GitHub's top-of-hour scheduled-run
 # congestion (which can delay a 0-minute cron by many minutes).
 

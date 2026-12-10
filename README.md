@@ -251,6 +251,22 @@ the app imports Frigate's plates into the DB, then adds DB plates that Frigate l
   This replaces the old `FRIGATE_CONFIG_SAVE_OPTION` / `app.frigate.configSaveOption` setting.
 - Frigate must expose the config API without auth (e.g. internal port 5000).
 
+## Dependency updates (Renovate)
+
+[`renovate.json5`](renovate.json5) keeps everything pinned in the repo current: Python deps
+(`pyproject.toml` + `uv.lock`, plus a weekly lock-file refresh), GitHub Actions (SHA-pinned),
+images in the `Dockerfile` / compose files / CI services / chart values (digest-pinned), and the
+CLI tools pinned in the workflows (uv, Trivy, Helm, kubeconform, actionlint).
+
+- Needs the [Renovate GitHub App](https://github.com/apps/renovate) installed on the repo.
+- Update PRs open **Mondays before 07:00 (Europe/Sofia)**, grouped (`python-deps`,
+  `github-actions`). **Vulnerability fixes open immediately.** Nothing is auto-merged.
+- Deliberately held back: Python minor/major (we are on 3.13), datastore majors
+  (postgres/redis/mosquitto need a data migration), Helm 4.
+- Tools pinned with a tarball checksum (Trivy, Helm, kubeconform, actionlint) get a PR labelled
+  `needs-checksum`: CI fails by design until the matching `*_SHA256` is updated in the same PR.
+- The Dependency Dashboard issue lists everything pending.
+
 ## Testing & quality gates
 
 ```bash
