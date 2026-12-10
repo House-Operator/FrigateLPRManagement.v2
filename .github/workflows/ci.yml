@@ -123,7 +123,7 @@ jobs:
     name: Helm chart lint + render
     runs-on: ubuntu-latest
     env:
-      HELM_VERSION: "v3.16.4"
+      HELM_VERSION: "v3.22.2"
       KUBECONFORM_VERSION: "v0.6.7"
       HELM_SHA256: "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179"
       KUBECONFORM_SHA256: "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73"

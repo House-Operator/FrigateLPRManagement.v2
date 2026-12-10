@@ -24,7 +24,7 @@ env:
   IMAGE: ghcr.io/house-operator/frigate-lpr
   CHART_DIR: charts/frigate-lpr
   CHART_REGISTRY: oci://ghcr.io/house-operator/charts
-  HELM_VERSION: "v3.16.4"
+  HELM_VERSION: "v3.22.2"
   # sha256 of the pinned tool tarballs (from the publishers' checksum files).
   HELM_SHA256: "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179"
   TRIVY_VERSION: "0.77.0"
