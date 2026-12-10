@@ -260,7 +260,11 @@ CLI tools pinned in the workflows (uv, Trivy, Helm, kubeconform, actionlint).
 
 - Needs the [Renovate GitHub App](https://github.com/apps/renovate) installed on the repo.
 - Update PRs open **Mondays before 07:00 (Europe/Sofia)**, grouped (`python-deps`,
-  `github-actions`). **Vulnerability fixes open immediately.** Nothing is auto-merged.
+  `github-actions`). **Vulnerability fixes open immediately.**
+- **Automerge:** Renovate merges digest/pin/patch updates, minor updates of non-0.x packages, and
+  the weekly lock-file refresh by itself, but only after the required `ci` and `security` checks
+  pass (ruleset on `main`) and the release is at least 3 days old. Majors, 0.x minors and the
+  checksum-pinned tools are left for a person to review and merge.
 - Deliberately held back: Python minor/major (we are on 3.13), datastore majors
   (postgres/redis/mosquitto need a data migration), Helm 4.
 - Tools pinned with a tarball checksum (Trivy, Helm, kubeconform, actionlint) get a PR labelled

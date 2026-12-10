@@ -1,3 +1,12 @@
+// Renovate keeps EVERYTHING pinned in this repo current: Python deps (pyproject.toml + uv.lock),
+// GitHub Actions (SHA-pinned), Dockerfile / compose / workflow-service images (digest-pinned),
+// the chart's bundled postgres/redis images, and the CLI tools pinned in the workflows.
+//
+// Needs the Renovate GitHub App (https://github.com/apps/renovate) installed on this repo.
+// It runs continuously but only OPENS update PRs inside the schedule below; vulnerability
+// fixes are exempt and open immediately. Low-risk updates (see the automerge rules) are merged
+// by Renovate itself once the required `ci` + `security` checks are green; everything else is a
+// PR that a person merges.
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: [
@@ -15,6 +24,17 @@
   prConcurrentLimit: 10,
   prHourlyLimit: 5,
   rebaseWhen: 'behind-base-branch',
+
+  // ---- automerge ---------------------------------------------------------------------
+  // The default-branch ruleset is the real gate: squash only, required checks `ci` and
+  // `security`, branch up to date. Renovate merges through the API (platformAutomerge off, so the
+  // repo-level "allow auto-merge" setting is not needed) and GitHub rejects the merge until every
+  // required check is green, so a PR whose CI never ran cannot be merged by the bot.
+  automerge: false, // opt in per rule below
+  automergeType: 'pr',
+  automergeStrategy: 'squash',
+  platformAutomerge: false,
+  minimumReleaseAge: '3 days', // give a bad release time to be yanked (security fixes: see below)
   dependencyDashboard: {
     enabled: true,
     title: 'Dependency updates (Renovate)',
@@ -23,6 +43,7 @@
   lockFileMaintenance: {
     enabled: true,
     commitMessageAction: 'refresh',
+    automerge: true, // lockfile only; pip-audit + the full test suite gate it
     schedule: [
       'before 7am on monday',
     ],
@@ -37,9 +58,24 @@
       'security',
     ],
     commitMessagePrefix: 'deps(security):',
+    minimumReleaseAge: null, // never delay a vulnerability fix
   },
   osvVulnerabilityAlerts: true,
   packageRules: [
+    // ---- what is merged without a human (needs green `ci` + `security`) ----------------
+    {
+      description: 'Automerge: digest refreshes, new pins, patch releases (any version, incl. 0.x)',
+      matchUpdateTypes: ['digest', 'pin', 'pinDigest', 'patch'],
+      automerge: true,
+    },
+    {
+      description: 'Automerge: minor releases, but never of 0.x packages (a 0.x minor is breaking)',
+      matchUpdateTypes: ['minor'],
+      matchCurrentVersion: '!/^0\\./',
+      automerge: true,
+    },
+    // Majors are never automerged: automerge is off by default and no rule enables it for them.
+
     {
       description: 'Python dependencies: one PR per run (same grouping as before)',
       matchManagers: [
@@ -66,6 +102,7 @@
       ],
       commitMessagePrefix: 'deps(docker):',
     },
+    // ---- things we deliberately do NOT auto-bump --------------------------------------
     {
       description: 'Stay on Python 3.13 (pyproject requires >=3.13,<3.14; uv sync has no 3.14 here). Digest refreshes and patch releases still flow.',
       matchPackageNames: [
@@ -99,6 +136,9 @@
       ],
       enabled: false,
     },
+    // ---- tools pinned together with a SHA-256 of the release tarball --------------------
+    // Renovate can bump the version but not the checksum, so these PRs fail CI on purpose
+    // (`sha256sum -c`) until the matching *_SHA256 is updated in the same PR.
     {
       description: 'CLI tools pinned with a tarball checksum',
       matchDepNames: [
@@ -111,11 +151,13 @@
         'dependencies',
         'needs-checksum',
       ],
+      automerge: false, // must stay below the automerge rules: a human updates the checksum
       prBodyNotes: [
         "**Checksum required.** Update the matching `*_SHA256` (and every other file pinning this tool, e.g. `security.yml` and `release.yaml` both pin Trivy and Helm) from the publisher's checksum file. CI fails on a mismatch by design.",
       ],
     },
   ],
+  // Versions that live in env vars / values files rather than a manifest Renovate knows.
   customManagers: [
     {
       customType: 'regex',
