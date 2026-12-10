@@ -9,6 +9,7 @@ collaborators from ``app.state.container``, never by importing infrastructure.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
@@ -300,11 +301,9 @@ class Container:
         """Two-way plate sync at boot. Best-effort: Frigate may still be starting, so
         retry with backoff — but never block or fail the app if it stays unreachable."""
         for delay in (0, 5, 15, 45, 120):
-            try:
+            with contextlib.suppress(TimeoutError):  # no stop signal within `delay`: carry on
                 await asyncio.wait_for(self._stop.wait(), timeout=delay)
                 return  # shutting down
-            except TimeoutError:
-                pass
             try:
                 report = await self.frigate_sync.sync()
             except Exception as exc:  # never let sync take the app down

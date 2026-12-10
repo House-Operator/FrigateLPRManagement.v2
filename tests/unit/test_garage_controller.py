@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from tests.fakes import FakeCooldown, FakeCover
 
-import app.domain.services.garage_controller as gc_module
+from app.domain.services import garage_controller as gc_module
 from app.domain.services.garage_controller import GarageController
 from app.domain.values.door import DoorSnapshot
 from app.domain.values.enums import DoorState, GarageActionStatus, OpenSource

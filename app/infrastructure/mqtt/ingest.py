@@ -11,6 +11,7 @@ and only resets after the connection has been stable (v1 reset on any connect).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Callable
 
@@ -168,8 +169,6 @@ class MqttIngest:
 
     @staticmethod
     async def _wait(stop: asyncio.Event, seconds: float) -> None:
-        try:
+        with contextlib.suppress(TimeoutError):  # timed out waiting for stop: just continue
             async with asyncio.timeout(seconds):
                 await stop.wait()
-        except TimeoutError:
-            pass

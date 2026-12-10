@@ -12,10 +12,10 @@ import pytest
 from tests.fakes import FakeCache, FakeCooldown, FakeCover, FakeUnitOfWorkFactory
 from tests.unit.test_garage_controller import AutoClock, RecordingSink
 
-import app.domain.services.garage_controller as gc_module
 from app.core.security import hash_password
 from app.domain.models.user import NewUser
 from app.domain.policies.normalize import normalize_plate
+from app.domain.services import garage_controller as gc_module
 from app.domain.services.garage_controller import GarageController
 from app.domain.services.plate_service import PlateService
 from app.domain.values.door import DoorSnapshot
