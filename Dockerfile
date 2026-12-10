@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 # Multi-stage build. Builder resolves the locked venv; runtime is Google
 # distroless python3 (debian 13): no shell, no pip/apt, minimal attack surface,
-# non-root. Base images are pinned by digest — Dependabot keeps them fresh.
+# non-root. Base images are pinned by digest — Renovate (renovate.json5) keeps them fresh.
 # ---------------------------------------------------------------------------
 FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS builder
 
@@ -39,7 +39,7 @@ RUN set -eux; \
     mkdir -p /data/snapshots
 
 # ---------------------------------------------------------------------------
-FROM gcr.io/distroless/python3-debian13@sha256:60f43344eca65b633376f99f3113aed332f18d2413c86338c0e5c05ae24a852b AS runtime
+FROM gcr.io/distroless/python3-debian13@sha256:d8a7b1a5a8bacc87574b8e37fafaa834f87acfca20ee2cbeddda6f4c8fa4764d AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
