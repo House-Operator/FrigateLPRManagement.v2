@@ -105,6 +105,28 @@ spec:
           annotations:
             summary: High HTTP 5xx rate
             description: More than {{ mulf $r.httpErrors.ratio 100 }}% of requests are failing with a server error.
+        - alert: FrigateLprDependencyDown
+          expr: min by (service) (lpr_service_up{namespace="{{ $ns }}"}) == 0
+          for: {{ $r.dependencyDown.for }}
+          labels:
+            severity: warning
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: '{{ "{{ $labels.service }}" }} is unreachable'
+            description: The app cannot reach {{ "{{ $labels.service }}" }} (db, redis, mqtt, frigate = the Frigate HTTP API, esphome).
+        - alert: FrigateLprSnapshotStorageFull
+          expr: max(lpr_snapshot_storage_usage_ratio{namespace="{{ $ns }}"}) > {{ $r.snapshotStorage.ratio }}
+          for: {{ $r.snapshotStorage.for }}
+          labels:
+            severity: warning
+            {{- with $r.additionalRuleLabels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: Snapshot volume is almost full
+            description: The snapshot volume stays above {{ mulf $r.snapshotStorage.ratio 100 }}% although the capacity cleanup should keep it near 70-80%. Something else is filling the volume, or the volume is too small.
         - alert: FrigateLprSlowHttpRequests
           expr: histogram_quantile(0.95, sum by (le) (rate(lpr_http_request_duration_seconds_bucket{namespace="{{ $ns }}"}[10m]))) > {{ $r.httpLatency.p95Seconds }}
           for: {{ $r.httpLatency.for }}

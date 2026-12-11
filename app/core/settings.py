@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     # --- Retention ---------------------------------------------------------
     retention_days: int = 30
     retention_purge_cron: str = "15 3 * * *"
+    # Disk-pressure cleanup of the snapshot volume: at >= MAX usage the OLDEST snapshots (file and
+    # database row) are removed until usage is <= TARGET. The recognitions themselves are kept.
+    snapshot_max_usage_percent: int = Field(default=80, ge=1, le=100)
+    snapshot_target_usage_percent: int = Field(default=70, ge=1, le=99)
+    snapshot_capacity_check_minutes: int = Field(default=5, ge=1, le=1440)
 
     # --- Web ---------------------------------------------------------------
     cors_origins: list[str] = Field(default_factory=list)
@@ -199,6 +204,15 @@ class Settings(BaseSettings):
                 "Refusing to start with insecure configuration:\n  - "
                 + "\n  - ".join(problems)
                 + "\nSet APP_ENV=dev only for local development."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_snapshot_thresholds(self) -> Settings:
+        if self.snapshot_target_usage_percent >= self.snapshot_max_usage_percent:
+            raise ValueError(
+                "SNAPSHOT_TARGET_USAGE_PERCENT must be lower than SNAPSHOT_MAX_USAGE_PERCENT "
+                "(the gap is the hysteresis that stops the cleanup running on every check)."
             )
         return self
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from app.domain.values.storage import StoredSnapshot
+from app.domain.values.storage import StorageUsage, StoredFile, StoredSnapshot
 
 
 class SnapshotProviderPort(Protocol):
@@ -25,4 +25,16 @@ class SnapshotStoragePort(Protocol):
         raise NotImplementedError
 
     async def delete(self, storage_path: str) -> None:
+        raise NotImplementedError
+
+    async def available(self) -> bool:
+        """False when the storage root is missing (unmounted / wrong path): never clean then."""
+        raise NotImplementedError
+
+    async def usage(self) -> StorageUsage | None:
+        """Fill level of the backing filesystem, or None if the storage is unavailable."""
+        raise NotImplementedError
+
+    async def list_files(self) -> list[StoredFile]:
+        """Every stored file with size and mtime (to reconcile against the database)."""
         raise NotImplementedError

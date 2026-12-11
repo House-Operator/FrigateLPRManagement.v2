@@ -143,6 +143,18 @@ class PlateMetrics:
 
 plate_metrics = PlateMetrics()
 
+snapshot_storage_usage = Gauge(
+    "lpr_snapshot_storage_usage_ratio",
+    "Fill level of the snapshot filesystem (0..1)",
+    registry=REGISTRY,
+)
+snapshots_removed = Counter(
+    "lpr_snapshots_removed_total",
+    "Snapshots removed by maintenance",
+    ["reason"],  # capacity | missing_file | orphan_file
+    registry=REGISTRY,
+)
+
 # --- HTTP (API + UI pages) ---------------------------------------------------------------
 # ``route`` is the matched route TEMPLATE (e.g. /api/v1/plates/{plate_id}), never the raw
 # path, so cardinality stays bounded; anything unmatched collapses into "unmatched".

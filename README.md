@@ -173,6 +173,33 @@ printf '%s' "$GH_TOKEN" \
 | `lpr_http_requests_total` | `method`, `route`, `status` | API + UI page requests (route = template, e.g. `/api/v1/plates/{plate_id}`) |
 | `lpr_http_request_duration_seconds` | `method`, `route` | Request latency histogram |
 | `lpr_http_requests_in_progress` | | In-flight requests |
+| `lpr_service_up` | `service` = `db`/`redis`/`mqtt`/`frigate`/`esphome` | 1 reachable / 0 down (`frigate` is the direct HTTP connection; disabled services are omitted) |
+| `lpr_db_up`, `lpr_db_ping_seconds`, `lpr_db_size_bytes`, `lpr_db_max_connections` | | PostgreSQL reachability, round-trip, size, limit |
+| `lpr_db_connections`, `lpr_db_pool_connections`, `lpr_db_table_rows` | `state` / `table` (fixed list) | Sessions by state, app pool (`size`/`checked_out`/`overflow`), rows per table |
+| `lpr_db_transactions_total`, `lpr_db_blocks_total`, `lpr_db_deadlocks_total` | `result` / `source` | Commits vs rollbacks, buffer-cache hits vs disk reads, deadlocks |
+| `lpr_redis_up`, `lpr_redis_ping_seconds`, `lpr_redis_memory_used_bytes`, `lpr_redis_memory_max_bytes`, `lpr_redis_connected_clients`, `lpr_redis_keys`, `lpr_redis_uptime_seconds` | | Redis health and size |
+| `lpr_redis_commands_processed_total`, `lpr_redis_keyspace_hits_total`, `lpr_redis_keyspace_misses_total`, `lpr_redis_evicted_keys_total`, `lpr_redis_expired_keys_total` | | Redis throughput, hit ratio, evictions |
+| `lpr_snapshot_storage_usage_ratio` | | Fill level of the snapshot volume (0..1) |
+| `lpr_snapshots_removed_total` | `reason` = `capacity`/`missing_file`/`orphan_file` | Snapshots removed by the maintenance jobs |
+
+The database/Redis/dependency figures are collected when `/metrics` is scraped (cached for 15 s, so a
+busy scraper cannot load the datastores). All label values come from fixed lists.
+
+### Snapshot storage cleanup
+
+- **Disk pressure:** every `SNAPSHOT_CAPACITY_CHECK_MINUTES` (default 5) the fill level of the
+  snapshot volume is checked. At `SNAPSHOT_MAX_USAGE_PERCENT` (default 80) the **oldest snapshots**
+  are removed (database row first, then the file) until usage is back at
+  `SNAPSHOT_TARGET_USAGE_PERCENT` (default 70). The gap is deliberate hysteresis. The recognitions
+  themselves stay in the history; their image shows as *snapshot unavailable*.
+- **Reconcile** (daily after the retention purge, and ~30 s after start): drops snapshot rows whose
+  file no longer exists (e.g. a replaced volume) and deletes files no row points at. Items younger
+  than 1 h are left alone, and nothing is touched when the snapshot directory does not exist.
+- **Admins** can delete a single history entry or the whole history from the **History** page (also
+  `DELETE /api/v1/recognitions/{id}` and `DELETE /api/v1/recognitions`). Both remove the database
+  rows *and* the snapshot files, and are written to the audit log.
+- A snapshot whose file is missing is a normal condition, not an error: the API answers `404` and
+  the UI shows a placeholder.
 
 Privacy / cardinality: `plate` carries the normalised plate text (max 16 chars), **including plates
 that are not registered**, so anyone who can scrape `/metrics` can see who drives past — keep the

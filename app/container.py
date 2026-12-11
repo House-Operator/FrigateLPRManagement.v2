@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +19,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from app.core import infra_metrics
 from app.core.encryption import FernetSecretBox
 from app.core.observability import get_logger, plate_metrics
 from app.core.settings import Settings
@@ -38,6 +40,7 @@ from app.domain.services.recognition_recorder import RecognitionRecorder
 from app.domain.services.recognition_service import RecognitionService
 from app.domain.services.retention import RetentionService
 from app.domain.services.session_service import SessionService
+from app.domain.services.snapshot_maintenance import SnapshotMaintenanceService
 from app.domain.services.user_service import UserService
 from app.domain.values.plate_transfer import SyncStatus
 from app.domain.values.results import ConfigError
@@ -116,6 +119,8 @@ class Container:
         # Cache the Frigate HTTP health probe so the public /health/status endpoint
         # (unauthenticated) can't amplify traffic onto Frigate under load.
         self._frigate_health_cache: tuple[float, bool] | None = None
+        self._infra_lock = asyncio.Lock()
+        self._infra_refreshed_at = float("-inf")
         self._esphome_health_cache: tuple[float, bool] | None = None
 
         # --- device + services (built in start() after config load) -------
@@ -185,6 +190,13 @@ class Container:
             clock=self.clock,
             retention_days=settings.retention_days,
         )
+        self.snapshot_maintenance = SnapshotMaintenanceService(
+            uow_factory=self.uow_factory,
+            storage=self.storage,
+            clock=self.clock,
+            max_usage_percent=settings.snapshot_max_usage_percent,
+            target_usage_percent=settings.snapshot_target_usage_percent,
+        )
         self.passkeys = PasskeyService(
             uow_factory=self.uow_factory,
             redis=self.redis,
@@ -251,6 +263,7 @@ class Container:
             self._spawn(self.outbox_processor.run(self._stop), "outbox-processor")
             if self.settings.frigate_sync_on_startup:
                 self._spawn(self._startup_frigate_sync(), "frigate-plate-sync")
+            self._spawn(self._startup_snapshot_maintenance(), "snapshot-maintenance-startup")
             self._start_scheduler()
         _log.info("container_started", enable_ingest=self._enable_ingest)
 
@@ -279,6 +292,14 @@ class Container:
             id="retention-purge",
             replace_existing=True,
         )
+        self.scheduler.add_job(
+            self._run_snapshot_capacity,
+            IntervalTrigger(minutes=self.settings.snapshot_capacity_check_minutes),
+            id="snapshot-capacity",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
         # Checked every minute; the configured interval/direction is read from the DB each
         # time, so editing it in the UI needs no reschedule (and works in split topology).
         self.scheduler.add_job(
@@ -296,6 +317,29 @@ class Container:
             await self.retention.purge()
         except Exception as exc:
             _log.error("retention_job_failed", exc_info=exc)
+        await self._run_snapshot_reconcile()  # daily, right after the purge
+
+    async def _run_snapshot_reconcile(self) -> None:
+        """Heal DB <-> filesystem drift (rows without a file, files without a row)."""
+        try:
+            await self.snapshot_maintenance.reconcile()
+        except Exception as exc:
+            _log.error("snapshot_reconcile_failed", exc_info=exc)
+
+    async def _run_snapshot_capacity(self) -> None:
+        try:
+            await self.snapshot_maintenance.enforce_capacity()
+        except Exception as exc:
+            _log.error("snapshot_capacity_job_failed", exc_info=exc)
+
+    async def _startup_snapshot_maintenance(self) -> None:
+        """Once shortly after boot: heal drift left by a replaced/wiped volume and enforce the
+        limit right away instead of waiting for the first scheduled run."""
+        with contextlib.suppress(TimeoutError):  # no stop signal within 30 s: go ahead
+            await asyncio.wait_for(self._stop.wait(), timeout=30)
+            return  # shutting down
+        await self._run_snapshot_reconcile()
+        await self._run_snapshot_capacity()
 
     async def _startup_frigate_sync(self) -> None:
         """Two-way plate sync at boot. Best-effort: Frigate may still be starting, so
@@ -395,6 +439,101 @@ class Container:
             ok = (await test_frigate(self._config.frigate)).ok
             self._frigate_health_cache = (now, ok)
         return "ok" if ok else "error"
+
+    # -- datastore statistics for /metrics ----------------------------------
+    async def refresh_infra_metrics(self) -> None:
+        """Refresh the cached PostgreSQL / Redis / dependency statistics (at most every
+        ``infra_metrics.TTL_S``; concurrent scrapes share one refresh)."""
+        async with self._infra_lock:
+            now = time.monotonic()
+            if now - self._infra_refreshed_at < infra_metrics.TTL_S:
+                return
+            snap = infra_metrics.InfraSnapshot()
+            health = await self.health_status()
+            snap.service_up = {k: int(v == "ok") for k, v in health.items() if v != "disabled"}
+            snap.db = await self._collect_db_stats()
+            snap.redis = await self._collect_redis_stats()
+            infra_metrics.infra_collector.update(snap)
+            self._infra_refreshed_at = time.monotonic()
+
+    async def _collect_db_stats(self) -> infra_metrics.DbStats:
+        from sqlalchemy import func, select, table, text  # noqa: PLC0415
+        from sqlalchemy.pool import QueuePool  # noqa: PLC0415
+
+        stats = infra_metrics.DbStats()
+        try:
+            async with self.engine.connect() as conn:
+                t0 = time.perf_counter()
+                await conn.execute(text("SELECT 1"))
+                stats.ping_seconds = time.perf_counter() - t0
+                stats.size_bytes = int(
+                    (
+                        await conn.execute(text("SELECT pg_database_size(current_database())"))
+                    ).scalar_one()
+                )
+                stats.max_connections = int(
+                    (await conn.execute(text("SHOW max_connections"))).scalar_one()
+                )
+                states = await conn.execute(
+                    text(
+                        "SELECT coalesce(state, 'other'), count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() GROUP BY 1"
+                    )
+                )
+                stats.connections = {str(s): int(n) for s, n in states.all()}
+                xact = (
+                    await conn.execute(
+                        text(
+                            "SELECT xact_commit, xact_rollback, blks_hit, blks_read, deadlocks "
+                            "FROM pg_stat_database WHERE datname = current_database()"
+                        )
+                    )
+                ).one()
+                stats.commits, stats.rollbacks, stats.blocks_hit, stats.blocks_read = (
+                    int(xact[0]),
+                    int(xact[1]),
+                    int(xact[2]),
+                    int(xact[3]),
+                )
+                stats.deadlocks = int(xact[4])
+                for name in infra_metrics.DB_TABLES:
+                    count = await conn.execute(select(func.count()).select_from(table(name)))
+                    stats.rows[name] = int(count.scalar_one())
+            stats.up = True
+        except Exception as exc:
+            _log.warning("infra_metrics_db_failed", error=str(exc))
+            stats.up = False
+        pool = self.engine.pool
+        if isinstance(pool, QueuePool):
+            stats.pool = {
+                "size": pool.size(),
+                "checked_out": pool.checkedout(),
+                "overflow": max(pool.overflow(), 0),
+            }
+        return stats
+
+    async def _collect_redis_stats(self) -> infra_metrics.RedisStats:
+        stats = infra_metrics.RedisStats()
+        try:
+            t0 = time.perf_counter()
+            await self.redis.ping()
+            stats.ping_seconds = time.perf_counter() - t0
+            info = await self.redis.info()
+            stats.memory_used_bytes = int(info.get("used_memory", 0))
+            stats.memory_max_bytes = int(info.get("maxmemory", 0))
+            stats.connected_clients = int(info.get("connected_clients", 0))
+            stats.uptime_seconds = int(info.get("uptime_in_seconds", 0))
+            stats.commands_processed = int(info.get("total_commands_processed", 0))
+            stats.keyspace_hits = int(info.get("keyspace_hits", 0))
+            stats.keyspace_misses = int(info.get("keyspace_misses", 0))
+            stats.evicted_keys = int(info.get("evicted_keys", 0))
+            stats.expired_keys = int(info.get("expired_keys", 0))
+            stats.keys = int(await self.redis.dbsize())
+            stats.up = True
+        except Exception as exc:
+            _log.warning("infra_metrics_redis_failed", error=str(exc))
+            stats.up = False
+        return stats
 
     # -- integration connection tests (admin "Test connection") -------------
     async def _outbound_ok(self, target: str) -> None:

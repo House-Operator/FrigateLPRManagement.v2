@@ -7,12 +7,13 @@ endpoint skipped the per-owner check that the detail endpoint had).
 from __future__ import annotations
 
 from app.core.observability import get_logger
+from app.domain.models.audit import NewAuditLog
 from app.domain.models.recognition import PlateRecognition
 from app.domain.models.user import User
 from app.domain.policies.authz import ensure_can_access_owned, ensure_role, scope_owner_filter
 from app.domain.ports.snapshots import SnapshotStoragePort
 from app.domain.ports.uow import UnitOfWork, UnitOfWorkFactory
-from app.domain.values.enums import Role
+from app.domain.values.enums import AuditAction, Role
 from app.domain.values.results import EntityNotFound
 
 _log = get_logger("recognitions")
@@ -64,9 +65,44 @@ class RecognitionService:
         return data, snap.mime_type
 
     async def delete(self, user: User, recognition_id: int) -> None:
+        """Admin: remove one history entry — the database rows AND the snapshot file."""
         ensure_role(user, Role.ADMIN)
         async with self._uow_factory() as uow:
-            await uow.recognitions.delete(recognition_id)
+            if await uow.recognitions.get(recognition_id) is None:
+                raise EntityNotFound("recognition not found")
+            path = await uow.recognitions.delete(recognition_id)
+            await uow.audit.record(
+                NewAuditLog(
+                    action=AuditAction.RECOGNITION_DELETED,
+                    actor_id=user.id,
+                    recognition_id=None,  # the row is gone; FK would dangle
+                    notes=f"deleted recognition #{recognition_id}",
+                )
+            )
+        if path:  # unlink only after the commit; a missing file is fine
+            await self._unlink(path)
+
+    async def delete_all(self, user: User) -> int:
+        """Admin: clear the whole history — every row AND every snapshot file."""
+        ensure_role(user, Role.ADMIN)
+        async with self._uow_factory() as uow:
+            result = await uow.recognitions.delete_all()
+            await uow.audit.record(
+                NewAuditLog(
+                    action=AuditAction.RECOGNITIONS_CLEARED,
+                    actor_id=user.id,
+                    notes=f"cleared the history: {result.recognitions_deleted} recognitions",
+                )
+            )
+        for path in result.snapshot_paths:
+            await self._unlink(path)
+        return result.recognitions_deleted
+
+    async def _unlink(self, storage_path: str) -> None:
+        try:
+            await self._storage.delete(storage_path)
+        except Exception as exc:  # the DB side is done; a stuck file is reconcile()'s job
+            _log.warning("snapshot_unlink_failed", path=storage_path, error=str(exc))
 
     async def _ensure_access(self, uow: UnitOfWork, user: User, rec: PlateRecognition) -> None:
         owner_id: int | None = None

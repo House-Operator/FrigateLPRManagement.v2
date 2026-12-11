@@ -202,6 +202,35 @@ class _LabelEditor:
         return tuple(self._labels)
 
 
+def _unavailable(label: str, *, small: bool) -> None:
+    """Centered "no image" panel; used as Quasar's ``error`` slot and for rows with no snapshot."""
+    with ui.column().classes(
+        "absolute-full items-center justify-center gap-0 text-center "
+        "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+    ):
+        ui.icon("broken_image", size="sm" if small else "xl")
+        ui.label(label).classes("text-[10px] leading-tight" if small else "text-sm")
+
+
+def snapshot_thumbnail(rec: PlateRecognition) -> ui.element:
+    """Thumbnail that falls back to a "snapshot unavailable" panel when the image can't load.
+
+    Quasar's QImg swaps in its ``error`` slot when the request fails (e.g. the file was removed by
+    the retention / disk-space cleanup or lost with the volume) so no broken-image icon shows.
+    """
+    if rec.snapshot_id is None:
+        box = ui.element("div").classes("relative w-24 h-16 rounded overflow-hidden")
+        with box:
+            _unavailable("no snapshot", small=True)
+        return box
+    img = ui.image(f"/api/v1/recognitions/{rec.id}/snapshot").classes(
+        "w-24 h-16 cursor-pointer rounded"
+    )
+    with img.add_slot("error"):
+        _unavailable("snapshot unavailable", small=True)
+    return img
+
+
 class SnapshotViewer:
     """One shared full-size snapshot popup for a whole page (not one dialog per thumbnail).
 
@@ -220,6 +249,8 @@ class SnapshotViewer:
                     "flat round dense aria-label=Close"
                 )
             self.image = ui.image().props("fit=contain").classes("w-[min(92vw,1280px)]")
+            with self.image.add_slot("error"):
+                _unavailable("This snapshot is no longer available", small=False)
 
     def show(self, rec: PlateRecognition) -> None:
         self.title.text = (
@@ -423,6 +454,7 @@ def register_pages() -> None:
                     "db": "DB",
                     "redis": "Redis",
                     "mqtt": "MQTT",
+                    "frigate": "Frigate API",  # direct HTTP link (MQTT above carries the events)
                     "esphome": "ESPHome",
                 }
                 chips: dict[str, ui.badge] = {}
@@ -726,25 +758,81 @@ def register_pages() -> None:
             return
         _layout("History", user)
         container = _container()
-        total = await container.recognitions.count(user)
-        ui.label(f"{total} recognitions")
-        rows = await container.recognitions.list(user, limit=100)
-
+        is_admin = user.role.satisfies(Role.ADMIN)
         viewer = SnapshotViewer()
 
-        with ui.column().classes("w-full"):
-            for r in rows:
-                with ui.row().classes("items-center gap-4"):
-                    if r.snapshot_id:
-                        thumb = ui.image(f"/api/v1/recognitions/{r.id}/snapshot").classes(
-                            "w-24 h-16 cursor-pointer rounded"
+        def confirm(message: str, action: Callable[[], Awaitable[None]], *, label: str) -> None:
+            with ui.dialog() as dialog, ui.card():
+                ui.label(message)
+                ui.label("This also deletes the snapshot files and cannot be undone.").classes(
+                    "text-sm text-gray-500"
+                )
+
+                async def run() -> None:
+                    dialog.close()
+                    await action()
+
+                with ui.row().classes("justify-end w-full"):
+                    ui.button("Cancel", on_click=dialog.close).props("flat")
+                    ui.button(label, on_click=run).props("color=negative")
+            dialog.open()
+
+        async def delete_one(recognition_id: int) -> None:
+            try:
+                await container.recognitions.delete(user, recognition_id)
+            except DomainError as exc:
+                ui.notify(str(exc), type="negative")
+                return
+            ui.notify(f"Deleted recognition #{recognition_id}", type="positive")
+            await render.refresh()
+
+        async def delete_everything() -> None:
+            try:
+                n = await container.recognitions.delete_all(user)
+            except DomainError as exc:
+                ui.notify(str(exc), type="negative")
+                return
+            ui.notify(f"Deleted {n} recognitions and their snapshots", type="positive")
+            await render.refresh()
+
+        @ui.refreshable
+        async def render() -> None:
+            total = await container.recognitions.count(user)
+            rows = await container.recognitions.list(user, limit=100)
+            with ui.row().classes("items-center gap-4"):
+                ui.label(f"{total} recognitions")
+                if is_admin and total:
+                    ui.button(
+                        "Delete all",
+                        icon="delete_sweep",
+                        on_click=lambda: confirm(
+                            f"Delete all {total} recognitions from the history?",
+                            delete_everything,
+                            label="Delete all",
+                        ),
+                    ).props("flat color=negative size=sm")
+            with ui.column().classes("w-full"):
+                for r in rows:
+                    with ui.row().classes("items-center gap-4"):
+                        thumb = snapshot_thumbnail(r)
+                        if r.snapshot_id is not None:
+                            thumb.tooltip("Click to enlarge")
+                            thumb.on("click", lambda _e, rec=r: viewer.show(rec))
+                        ui.label(
+                            f"{r.recognized_at:%Y-%m-%d %H:%M:%S} · {r.plate_number} · {r.camera}"
+                            f" · {r.garage_action_status or '—'}"
                         )
-                        thumb.tooltip("Click to enlarge")
-                        thumb.on("click", lambda _e, rec=r: viewer.show(rec))
-                    ui.label(
-                        f"{r.recognized_at:%Y-%m-%d %H:%M:%S} · {r.plate_number} · {r.camera}"
-                        f" · {r.garage_action_status or '—'}"
-                    )
+                        if is_admin:
+                            ui.button(
+                                icon="delete",
+                                on_click=lambda _e=None, rid=r.id: confirm(
+                                    f"Delete recognition #{rid}?",
+                                    lambda: delete_one(rid),
+                                    label="Delete",
+                                ),
+                            ).props("flat round dense color=negative aria-label=Delete")
+
+        await render()
 
     @ui.page("/garage")
     async def garage_page() -> None:

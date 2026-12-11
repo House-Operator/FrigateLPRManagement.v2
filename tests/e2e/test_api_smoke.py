@@ -392,6 +392,11 @@ async def test_http_metrics_use_route_templates_in_the_real_app(
     assert "/api/v1/plates/12345" not in body  # raw path never becomes a label
     assert "lpr_door_command_seconds" in body
     assert "lpr_plate_last_seen_timestamp_seconds" in body or "lpr_recognitions_total" in body
+    # Datastore statistics are gathered at scrape time from the real Postgres + Redis.
+    assert "lpr_db_up 1.0" in body
+    assert "lpr_redis_up 1.0" in body
+    assert 'lpr_db_table_rows{table="plate_recognitions"}' in body
+    assert 'lpr_service_up{service="db"} 1.0' in body
 
 
 # ---------------------------------------------------------------------------

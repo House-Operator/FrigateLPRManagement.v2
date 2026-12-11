@@ -49,6 +49,15 @@ async def get_snapshot(
     return Response(content=data, media_type=mime)
 
 
+@router.delete("")
+async def clear_recognitions(
+    user: RequireAdmin,
+    container: Annotated[Container, Depends(get_container)],
+) -> dict[str, int]:
+    """Admin: delete the whole history (rows + snapshot files)."""
+    return {"deleted": await container.recognitions.delete_all(user)}
+
+
 @router.delete("/{recognition_id}", status_code=204)
 async def delete_recognition(
     recognition_id: int,

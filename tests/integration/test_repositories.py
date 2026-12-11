@@ -18,7 +18,7 @@ from tests.conftest import require_database_url
 from app.core.encryption import FernetSecretBox
 from app.core.settings import get_settings
 from app.domain.models.plate import NewPlate
-from app.domain.models.recognition import NewRecognition
+from app.domain.models.recognition import NewRecognition, PlateRecognition, Snapshot
 from app.domain.values.enums import OpenSource
 from app.domain.values.outbox import OpenGarageCommand
 from app.domain.values.results import PlateAlreadyExists
@@ -118,6 +118,69 @@ async def test_recognition_create_attach_snapshot_and_delete() -> None:
         async with uow_factory() as uow:
             gone = await uow.recognitions.get(rec.id)
         assert gone is None
+
+
+async def _recognition_with_snapshot(
+    uow_factory: Callable[[], SqlAlchemyUnitOfWork], n: int
+) -> tuple[PlateRecognition, Snapshot]:
+    async with uow_factory() as uow:
+        rec = await uow.recognitions.create(
+            NewRecognition(
+                plate_number=f"INTSNAP{n:03d}", camera="garage", event_id=f"int-snap-{n}"
+            )
+        )
+        snap = await uow.recognitions.attach_snapshot(
+            rec.id,
+            StoredSnapshot(
+                storage_path=f"2026/12/11/recognition-{rec.id}.jpg",
+                size_bytes=7,
+                mime_type="image/jpeg",
+            ),
+        )
+    return rec, snap
+
+
+async def test_snapshot_maintenance_queries_and_drop() -> None:
+    url = require_database_url()
+    async with real_stack(url) as uow_factory:
+        made = [await _recognition_with_snapshot(uow_factory, i) for i in range(3)]
+
+        async with uow_factory() as uow:
+            listed = await uow.recognitions.list_snapshots()
+            oldest = await uow.recognitions.oldest_snapshots(2)
+        assert [s.id for s in listed] == [snap.id for _, snap in made]
+        assert [s.id for s in oldest] == [made[0][1].id, made[1][1].id]  # oldest first
+
+        # Dropping detaches the image from the recognition but keeps the recognition itself.
+        async with uow_factory() as uow:
+            await uow.recognitions.drop_snapshots([s.id for s in oldest])
+            await uow.recognitions.drop_snapshots([])  # no-op, must not error
+        async with uow_factory() as uow:
+            left = await uow.recognitions.list_snapshots()
+            first = await uow.recognitions.get(made[0][0].id)
+            last = await uow.recognitions.get(made[2][0].id)
+        assert [s.id for s in left] == [made[2][1].id]
+        assert first is not None and first.snapshot_id is None
+        assert last is not None and last.snapshot_id == made[2][1].id
+
+
+async def test_delete_all_removes_every_recognition_and_snapshot_row() -> None:
+    url = require_database_url()
+    async with real_stack(url) as uow_factory:
+        made = [await _recognition_with_snapshot(uow_factory, 10 + i) for i in range(2)]
+        async with uow_factory() as uow:
+            await uow.recognitions.create(
+                NewRecognition(plate_number="INTSNAP099", camera="garage", event_id="int-snap-99")
+            )  # one without a snapshot
+
+        async with uow_factory() as uow:
+            result = await uow.recognitions.delete_all()
+        assert result.recognitions_deleted == 3
+        assert set(result.snapshot_paths) == {snap.storage_path for _, snap in made}
+
+        async with uow_factory() as uow:
+            assert await uow.recognitions.count() == 0
+            assert await uow.recognitions.list_snapshots() == []
 
 
 async def test_outbox_enqueue_is_idempotent_per_event_id() -> None:

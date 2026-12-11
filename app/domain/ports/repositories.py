@@ -81,6 +81,22 @@ class RecognitionRepoPort(Protocol):
     async def purge_older_than(self, cutoff: datetime) -> PurgeResult:
         raise NotImplementedError
 
+    async def delete_all(self) -> PurgeResult:
+        """Delete EVERY recognition (and its snapshot rows); paths are returned to unlink."""
+        raise NotImplementedError
+
+    async def list_snapshots(self) -> list[Snapshot]:
+        """Every snapshot row (to reconcile against the files on disk)."""
+        raise NotImplementedError
+
+    async def oldest_snapshots(self, limit: int) -> list[Snapshot]:
+        """The ``limit`` oldest snapshot rows, oldest first (capacity eviction)."""
+        raise NotImplementedError
+
+    async def drop_snapshots(self, snapshot_ids: Sequence[int]) -> None:
+        """Delete snapshot rows and detach them from their recognitions (which are kept)."""
+        raise NotImplementedError
+
 
 class AuditPort(Protocol):
     async def record(self, data: NewAuditLog) -> AuditLog:

@@ -71,6 +71,14 @@ app:
     cronJob:
       enabled: null          # null/false = off; true = create the CronJob
       schedule: ""           # empty = use retention.purgeCron
+  # Disk-pressure cleanup of the snapshot volume (persistence.*). When usage reaches
+  # maxUsagePercent the OLDEST snapshots (file + database row) are deleted until usage is back
+  # at targetUsagePercent; recognitions themselves are kept. A daily reconcile also drops rows
+  # whose file is gone and files with no row. targetUsagePercent must be below maxUsagePercent.
+  snapshots:
+    maxUsagePercent: 80
+    targetUsagePercent: 70
+    checkIntervalMinutes: 5
   garage:
     openPosition: 90
     stallGraceS: 5
@@ -284,6 +292,8 @@ prometheusRule:
     window: 24h
   httpErrors: {ratio: 0.05}                 # 5xx share of requests
   httpLatency: {p95Seconds: 2, for: 15m}
+  dependencyDown: {for: 10m}                # PostgreSQL / Redis / Frigate API / MQTT / ESPHome unreachable
+  snapshotStorage: {ratio: 0.9, for: 15m}   # volume stays this full although the cleanup runs at 80 %
 
 # --- Prometheus Operator ServiceMonitor -------------------------------------
 serviceMonitor:

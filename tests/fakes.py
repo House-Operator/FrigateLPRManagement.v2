@@ -7,6 +7,7 @@ of module globals (the v1 testing anti-pattern the v2 spec calls out).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -25,7 +26,7 @@ from app.domain.values.results import (
     EntityNotFound,
     PlateAlreadyExists,
 )
-from app.domain.values.storage import PurgeResult, StoredSnapshot
+from app.domain.values.storage import PurgeResult, StorageUsage, StoredFile, StoredSnapshot
 
 
 class FakeClock:
@@ -160,12 +161,19 @@ class FakeSnapshotProvider:
 
 
 class FakeStorage:
-    def __init__(self) -> None:
+    """In-memory snapshot store. ``capacity_bytes`` makes ``usage()`` real: it is the sum of the
+    stored bytes over the capacity, so deleting files lowers it exactly like a filesystem."""
+
+    def __init__(self, capacity_bytes: int = 1000) -> None:
         self.saved: dict[str, bytes] = {}
+        self.mtimes: dict[str, datetime] = {}
+        self.capacity_bytes = capacity_bytes
+        self.root_available = True
 
     async def save(self, recognition_id: int, data: bytes, mime_type: str) -> StoredSnapshot:
         path = f"fake/recognition-{recognition_id}.jpg"
         self.saved[path] = data
+        self.mtimes[path] = datetime.now(UTC)
         return StoredSnapshot(storage_path=path, size_bytes=len(data), mime_type=mime_type)
 
     async def load(self, storage_path: str) -> bytes:
@@ -176,6 +184,26 @@ class FakeStorage:
 
     async def delete(self, storage_path: str) -> None:
         self.saved.pop(storage_path, None)
+        self.mtimes.pop(storage_path, None)
+
+    async def available(self) -> bool:
+        return self.root_available
+
+    async def usage(self) -> StorageUsage | None:
+        if not self.root_available:
+            return None
+        used = sum(len(b) for b in self.saved.values())
+        return StorageUsage(
+            total_bytes=self.capacity_bytes,
+            used_bytes=used,
+            percent=used / self.capacity_bytes * 100,
+        )
+
+    async def list_files(self) -> list[StoredFile]:
+        return [
+            StoredFile(path=p, size_bytes=len(b), modified_at=self.mtimes[p])
+            for p, b in self.saved.items()
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +365,30 @@ class _FakeRecognitionRepo:
         snap = next(
             (s for s in self._db.snapshots.values() if s.recognition_id == recognition_id), None
         )
+        if snap:
+            self._db.snapshots.pop(snap.id, None)  # ON DELETE CASCADE
         return snap.storage_path if snap else None
+
+    async def delete_all(self) -> PurgeResult:
+        paths = tuple(s.storage_path for s in self._db.snapshots.values())
+        count = len(self._db.recognitions)
+        self._db.recognitions.clear()
+        self._db.snapshots.clear()
+        return PurgeResult(recognitions_deleted=count, snapshot_paths=paths)
+
+    async def list_snapshots(self) -> list[Snapshot]:
+        return sorted(self._db.snapshots.values(), key=lambda s: s.id)
+
+    async def oldest_snapshots(self, limit: int) -> list[Snapshot]:
+        return (await self.list_snapshots())[:limit]
+
+    async def drop_snapshots(self, snapshot_ids: Sequence[int]) -> None:
+        ids = set(snapshot_ids)
+        for rid, rec in list(self._db.recognitions.items()):
+            if rec.snapshot_id in ids:
+                self._db.recognitions[rid] = replace(rec, snapshot_id=None)
+        for sid in ids:
+            self._db.snapshots.pop(sid, None)
 
     async def purge_older_than(self, cutoff: datetime) -> PurgeResult:
         old = [r for r in self._db.recognitions.values() if r.recognized_at < cutoff]
