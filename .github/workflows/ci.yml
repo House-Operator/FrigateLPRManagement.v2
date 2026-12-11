@@ -124,7 +124,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HELM_VERSION: "v3.22.2"
-      KUBECONFORM_VERSION: "v0.6.7"
+      KUBECONFORM_VERSION: "v0.8.0"
       HELM_SHA256: "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd"
       KUBECONFORM_SHA256: "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73"
       CHART: charts/frigate-lpr
