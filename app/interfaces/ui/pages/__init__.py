@@ -15,6 +15,7 @@ from nicegui.events import UploadEventArguments
 
 from app.container import Container
 from app.domain.models.plate import PlateUpdate
+from app.domain.models.recognition import PlateRecognition
 from app.domain.models.user import User
 from app.domain.values.enums import Role
 from app.domain.values.plate_transfer import MAX_IMPORT_BYTES, FrigateSyncReport, SyncStatus
@@ -113,7 +114,10 @@ async def _guard(required: Role = Role.VIEWER) -> User | None:
 
 def _layout(title: str, user: User) -> None:
     if app.storage.client.get("restricted"):
-        with ui.row().classes("w-full bg-amber-100 text-amber-900 px-4 py-2 items-center gap-2"):
+        with ui.row().classes(
+            "w-full bg-amber-100 text-amber-900 dark:bg-amber-900 dark:text-amber-100 "
+            "px-4 py-2 items-center gap-2"
+        ):
             ui.icon("lock")
             ui.label(
                 "Password-only session: read-only. Sign in with a passkey for garage control "
@@ -196,6 +200,33 @@ class _LabelEditor:
     @property
     def labels(self) -> tuple[str, ...]:
         return tuple(self._labels)
+
+
+class SnapshotViewer:
+    """One shared full-size snapshot popup for a whole page (not one dialog per thumbnail).
+
+    Quasar closes a dialog on Escape and on a click outside it by default, so it is deliberately
+    NOT ``persistent``; the X button is there for touch screens.
+    """
+
+    def __init__(self) -> None:
+        with (
+            ui.dialog().props("transition-show=fade transition-hide=fade") as self.dialog,
+            ui.card().classes("p-0 gap-0 overflow-hidden max-w-[95vw]"),
+        ):
+            with ui.row().classes("w-full items-center justify-between px-4 py-2"):
+                self.title = ui.label().classes("text-base font-medium")
+                ui.button(icon="close", on_click=self.dialog.close).props(
+                    "flat round dense aria-label=Close"
+                )
+            self.image = ui.image().props("fit=contain").classes("w-[min(92vw,1280px)]")
+
+    def show(self, rec: PlateRecognition) -> None:
+        self.title.text = (
+            f"{rec.plate_number} · {rec.camera} · {rec.recognized_at:%Y-%m-%d %H:%M:%S}"
+        )
+        self.image.set_source(f"/api/v1/recognitions/{rec.id}/snapshot")
+        self.dialog.open()
 
 
 def register_pages() -> None:
@@ -698,11 +729,18 @@ def register_pages() -> None:
         total = await container.recognitions.count(user)
         ui.label(f"{total} recognitions")
         rows = await container.recognitions.list(user, limit=100)
+
+        viewer = SnapshotViewer()
+
         with ui.column().classes("w-full"):
             for r in rows:
                 with ui.row().classes("items-center gap-4"):
                     if r.snapshot_id:
-                        ui.image(f"/api/v1/recognitions/{r.id}/snapshot").classes("w-24 h-16")
+                        thumb = ui.image(f"/api/v1/recognitions/{r.id}/snapshot").classes(
+                            "w-24 h-16 cursor-pointer rounded"
+                        )
+                        thumb.tooltip("Click to enlarge")
+                        thumb.on("click", lambda _e, rec=r: viewer.show(rec))
                     ui.label(
                         f"{r.recognized_at:%Y-%m-%d %H:%M:%S} · {r.plate_number} · {r.camera}"
                         f" · {r.garage_action_status or '—'}"

@@ -101,7 +101,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_pages()
     ui.run_with(
-        app, storage_secret=derive_key(settings.secret_key, "nicegui-storage"), title="LPR Manager"
+        app,
+        storage_secret=derive_key(settings.secret_key, "nicegui-storage"),
+        title="LPR Manager",
+        dark=None,  # follow the visitor's OS/browser light/dark setting (prefers-color-scheme)
     )
     return app
 
