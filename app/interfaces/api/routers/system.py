@@ -12,9 +12,10 @@ from redis.exceptions import RedisError
 from sqlalchemy import text
 
 from app.container import Container
-from app.core.observability import REGISTRY
+from app.core.observability import REGISTRY, get_logger
 from app.interfaces.api.deps import get_container
 
+_log = get_logger("system")
 router = APIRouter(tags=["system"])
 
 
@@ -75,6 +76,10 @@ async def metrics(
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid metrics token")
     elif not settings.is_dev:
         raise HTTPException(status.HTTP_404_NOT_FOUND)
+    try:  # datastore/dependency statistics; a failure here must never break the scrape
+        await container.refresh_infra_metrics()
+    except Exception as exc:
+        _log.warning("infra_metrics_refresh_failed", error=str(exc))
     return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 

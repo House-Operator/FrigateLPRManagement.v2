@@ -149,3 +149,48 @@ async def test_snapshot_file_gone_is_a_not_found_not_a_crash(uow_factory, storag
 
     with pytest.raises(EntityNotFound, match="no longer available"):
         await service.snapshot_bytes(admin, rec.id)
+
+
+async def test_admin_delete_removes_row_snapshot_row_and_file(uow_factory, storage, service):
+    admin = await _seed_user(uow_factory, "admin@example.com", Role.ADMIN)
+    rec = await _seed_recognition(uow_factory, storage, plate_id=None)
+    assert len(storage.saved) == 1
+
+    await service.delete(admin, rec.id)
+
+    assert rec.id not in uow_factory.db.recognitions
+    assert uow_factory.db.snapshots == {}
+    assert storage.saved == {}  # the file is unlinked too, not just the row
+
+
+async def test_delete_unknown_recognition_is_not_found(uow_factory, storage, service):
+    admin = await _seed_user(uow_factory, "admin@example.com", Role.ADMIN)
+    with pytest.raises(EntityNotFound):
+        await service.delete(admin, 999)
+
+
+async def test_delete_succeeds_even_if_the_file_is_already_gone(uow_factory, storage, service):
+    admin = await _seed_user(uow_factory, "admin@example.com", Role.ADMIN)
+    rec = await _seed_recognition(uow_factory, storage, plate_id=None)
+    storage.saved.clear()  # volume lost the file earlier
+
+    await service.delete(admin, rec.id)  # must not raise
+
+    assert rec.id not in uow_factory.db.recognitions
+
+
+async def test_delete_all_clears_rows_and_files_and_is_admin_only(uow_factory, storage, service):
+    operator = await _seed_user(uow_factory, "op@example.com", Role.OPERATOR)
+    admin = await _seed_user(uow_factory, "admin@example.com", Role.ADMIN)
+    for _ in range(3):
+        await _seed_recognition(uow_factory, storage, plate_id=None)
+
+    with pytest.raises(PermissionDenied):
+        await service.delete_all(operator)
+    assert len(uow_factory.db.recognitions) == 3
+
+    assert await service.delete_all(admin) == 3
+    assert uow_factory.db.recognitions == {}
+    assert uow_factory.db.snapshots == {}
+    assert storage.saved == {}
+    assert uow_factory.db.audit[-1].action.value == "recognitions_cleared"

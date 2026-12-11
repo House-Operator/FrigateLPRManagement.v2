@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlalchemy import delete, func, select, update
@@ -113,6 +114,35 @@ class SqlAlchemyRecognitionRepo:
             delete(PlateRecognitionORM).where(PlateRecognitionORM.id == recognition_id)
         )
         return path
+
+    async def delete_all(self) -> PurgeResult:
+        paths = tuple((await self._s.execute(select(SnapshotORM.storage_path))).scalars().all())
+        count = int(
+            (await self._s.execute(select(func.count(PlateRecognitionORM.id)))).scalar_one()
+        )
+        await self._s.execute(update(PlateRecognitionORM).values(snapshot_id=None))
+        await self._s.execute(delete(PlateRecognitionORM))  # snapshots cascade
+        return PurgeResult(recognitions_deleted=count, snapshot_paths=paths)
+
+    async def list_snapshots(self) -> list[Snapshot]:
+        rows = (await self._s.execute(select(SnapshotORM).order_by(SnapshotORM.id))).scalars()
+        return [snapshot_to_domain(r) for r in rows]
+
+    async def oldest_snapshots(self, limit: int) -> list[Snapshot]:
+        stmt = select(SnapshotORM).order_by(SnapshotORM.id).limit(limit)
+        return [snapshot_to_domain(r) for r in (await self._s.execute(stmt)).scalars()]
+
+    async def drop_snapshots(self, snapshot_ids: Sequence[int]) -> None:
+        ids = list(snapshot_ids)
+        if not ids:
+            return
+        # Break the circular FK first (recognitions are kept, only their image goes).
+        await self._s.execute(
+            update(PlateRecognitionORM)
+            .where(PlateRecognitionORM.snapshot_id.in_(ids))
+            .values(snapshot_id=None)
+        )
+        await self._s.execute(delete(SnapshotORM).where(SnapshotORM.id.in_(ids)))
 
     async def purge_older_than(self, cutoff: datetime) -> PurgeResult:
         ids_stmt = select(PlateRecognitionORM.id).where(PlateRecognitionORM.recognized_at < cutoff)

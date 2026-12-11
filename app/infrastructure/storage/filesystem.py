@@ -7,10 +7,11 @@ derived from untrusted input). All reads/writes are asserted to stay under base.
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.domain.values.storage import StoredSnapshot
+from app.domain.values.storage import StorageUsage, StoredFile, StoredSnapshot
 
 _EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
@@ -35,7 +36,50 @@ class FilesystemSnapshotStorage:
         target = self._resolve(Path(storage_path))
         await asyncio.to_thread(target.unlink, True)  # missing_ok=True
 
+    async def available(self) -> bool:
+        return await asyncio.to_thread(self._base.is_dir)
+
+    async def usage(self) -> StorageUsage | None:
+        return await asyncio.to_thread(self._usage)
+
+    async def list_files(self) -> list[StoredFile]:
+        return await asyncio.to_thread(self._list_files)
+
     # -- helpers ------------------------------------------------------------
+    def _usage(self) -> StorageUsage | None:
+        try:
+            st = os.statvfs(self._base)
+        except OSError:
+            return None
+        total = st.f_blocks * st.f_frsize
+        used = (st.f_blocks - st.f_bfree) * st.f_frsize
+        # df-style: percent of what a non-root writer can actually use (excludes the
+        # root-reserved blocks), so "80%" here matches `df` and not a raw block ratio.
+        usable = used + st.f_bavail * st.f_frsize
+        return StorageUsage(
+            total_bytes=total,
+            used_bytes=used,
+            percent=(used / usable * 100.0) if usable else 0.0,
+        )
+
+    def _list_files(self) -> list[StoredFile]:
+        found: list[StoredFile] = []
+        for root, _dirs, names in os.walk(self._base):
+            for name in names:
+                full = Path(root) / name
+                try:
+                    st = full.stat()
+                except OSError:  # vanished mid-walk
+                    continue
+                found.append(
+                    StoredFile(
+                        path=full.relative_to(self._base).as_posix(),
+                        size_bytes=st.st_size,
+                        modified_at=datetime.fromtimestamp(st.st_mtime, UTC),
+                    )
+                )
+        return found
+
     def _resolve(self, rel: Path) -> Path:
         candidate = (self._base / rel).resolve()
         if not candidate.is_relative_to(self._base):

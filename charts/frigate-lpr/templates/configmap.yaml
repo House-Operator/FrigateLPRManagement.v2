@@ -29,6 +29,10 @@ data:
   # Retention
   RETENTION_DAYS: {{ .Values.app.retention.days | quote }}
   RETENTION_PURGE_CRON: {{ .Values.app.retention.purgeCron | quote }}
+  # Snapshot volume cleanup
+  SNAPSHOT_MAX_USAGE_PERCENT: {{ .Values.app.snapshots.maxUsagePercent | int | quote }}
+  SNAPSHOT_TARGET_USAGE_PERCENT: {{ .Values.app.snapshots.targetUsagePercent | int | quote }}
+  SNAPSHOT_CAPACITY_CHECK_MINUTES: {{ .Values.app.snapshots.checkIntervalMinutes | int | quote }}
   # Garage tuning
   GARAGE_OPEN_POSITION: {{ .Values.app.garage.openPosition | quote }}
   STALL_GRACE_S: {{ .Values.app.garage.stallGraceS | quote }}
