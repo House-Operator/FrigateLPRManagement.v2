@@ -299,6 +299,8 @@ prometheusRule:
 serviceMonitor:
   enabled: false
   interval: 30s
+  # Keep the app's own `service` label on lpr_service_up (see templates/servicemonitor.yaml).
+  honorLabels: true
   labels: {}
 
 # ---------------------------------------------------------------------------

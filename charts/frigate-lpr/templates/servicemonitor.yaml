@@ -16,6 +16,11 @@ spec:
     - port: http
       path: /metrics
       interval: {{ .Values.serviceMonitor.interval }}
+      # lpr_service_up carries its own `service` label (db|redis|mqtt|frigate|esphome). Without honorLabels Prometheus
+      # sees it clash with the target's `service` label (the Kubernetes Service, "lpr") and renames it to
+      # `exported_service`, which breaks the dashboard panels and the alert's `by (service)` grouping.
+      # The app exports no namespace/pod/job/instance label, so nothing else can be overridden.
+      honorLabels: {{ .Values.serviceMonitor.honorLabels }}
       # /metrics requires the bearer token from the app Secret (key METRICS_TOKEN).
       authorization:
         type: Bearer
