@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UV_VERSION: "0.13.13"
+  UV_VERSION: "0.14.0"
   APP_ENV: "dev"
   SECRET_KEY: "ci-secret-key-ci-secret-key-ci-secret-key-0123456789"
 
