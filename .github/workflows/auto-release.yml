@@ -1,0 +1,84 @@
+name: Auto release
+
+# Release on merge. Every approved PR reaches main as one squash commit whose subject is the PR
+# title; this workflow turns the commits since the last tag into a semantic version
+# (.github/scripts/next_version.py) and, when something releasable landed, dispatches
+# release.yaml, which builds + publishes the image and chart and creates the tag + GitHub Release
+# at that exact commit. No version-bump commits are made: the git tag is the version of record.
+#
+#   feat -> minor | fix, perf, revert, security -> patch | deps, deps(docker) -> patch
+#   `!` / BREAKING CHANGE -> major (minor while < 1.0) | ci, chore, docs, test, ... -> no release
+#
+# Tags/releases created with GITHUB_TOKEN do not trigger other workflows, but an explicit
+# workflow_dispatch does — that is why release.yaml is dispatched rather than tag-triggered.
+# The release itself still waits for the one approval on the `release` environment.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only print the computed version; do not dispatch the release"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Compute next version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      current: ${{ steps.next.outputs.current }}
+      next: ${{ steps.next.outputs.next }}
+      bump: ${{ steps.next.outputs.bump }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # all tags + first-parent history
+      - name: Next version from the squash-commit titles since the last tag
+        id: next
+        # Apps ship their dependencies, so dependency PRs release a patch.
+        run: python3 .github/scripts/next_version.py --deps-bump patch
+      - name: Summary
+        env:
+          CURRENT: ${{ steps.next.outputs.current }}
+          NEXT: ${{ steps.next.outputs.next }}
+          BUMP: ${{ steps.next.outputs.bump }}
+        run: |
+          {
+            echo "### Auto release"
+            echo "- last tag: \`${CURRENT:-none}\`"
+            echo "- bump: \`${BUMP}\`"
+            echo "- next version: \`${NEXT:-none (nothing releasable)}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dispatch:
+    name: Dispatch release
+    needs: version
+    if: needs.version.outputs.next != '' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # workflow_dispatch of release.yaml
+    steps:
+      - name: Dispatch release.yaml for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NEXT: ${{ needs.version.outputs.next }}
+        run: |
+          set -euo pipefail
+          # release.yaml recomputes the version when it starts (after any release still in
+          # flight has finished), so the value below is informational for the run log.
+          echo "Releasing v${NEXT} (or a later version) from ${GITHUB_SHA}"
+          gh workflow run release.yaml --ref main -f sha="${GITHUB_SHA}" -f publish=true
