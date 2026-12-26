@@ -1,20 +1,11 @@
 name: Release
 
-# Builds+pushes the multi-arch image and Helm chart to GHCR (with SBOM + provenance
-# attestations), then creates a GitHub Release that documents every published artifact
-# and its digest, attaching a downloadable SBOM + the chart.
-#
-# Three ways in:
-#   - auto-release.yml dispatches this workflow after a releasable PR merged to main
-#     (`publish: true`, `sha` = the merge commit). The version is computed HERE, after the
-#     previous release finished, from the squash-commit titles since the last tag; the tag
-#     and the GitHub Release are created at that exact commit. Nothing releasable => no-op.
-#   - a human pushes a v* tag (escape hatch; the tag already exists, so only artifacts +
-#     Release are produced);
-#   - a human dispatches with an explicit `version` (artifacts only, unless `publish`).
+# On a v* tag: build+push the multi-arch image and Helm chart to GHCR (with SBOM
+# + provenance attestations), then create a GitHub Release that documents every
+# published artifact and its digest, attaching a downloadable SBOM + the chart.
 # The tagged commit has already passed CI on its way to main — and the image job
 # re-verifies that it IS on main. The image job runs in the `release` environment,
-# which requires a manual approval, so nothing publishes without that one click.
+# which requires a manual approval, so a stray tag push cannot publish on its own.
 
 on:
   push:
@@ -22,24 +13,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, without the leading v (e.g. 1.2.3). Empty: computed from the merged PR titles."
-        required: false
-        default: ""
-      sha:
-        description: "Commit to release (default: the dispatched ref's head). Must be on main."
-        required: false
-        default: ""
-      publish:
-        description: "Create the v<version> tag + GitHub Release at the commit and move :latest"
-        type: boolean
-        required: false
-        default: false
-
-# One release at a time. A newer dispatch queues behind the running one and replaces any
-# older queued dispatch, so a burst of merges never stacks approvals for the same version.
-concurrency:
-  group: release
-  cancel-in-progress: false
+        description: "Version to release, without the leading v (e.g. 1.2.3)"
+        required: true
 
 # Least privilege by default; each job widens only what it needs.
 permissions:
@@ -56,75 +31,8 @@ env:
   TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
 
 jobs:
-  plan:
-    name: Plan release (version + commit)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
-      sha: ${{ steps.plan.outputs.sha }}
-      publish: ${{ steps.plan.outputs.publish }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0 # tags + history for the version computation
-      - name: Resolve version, commit and publish mode
-        id: plan
-        env:
-          # Untrusted workflow_dispatch input goes through env, never into the script text.
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ github.event.inputs.version }}
-          INPUT_SHA: ${{ github.event.inputs.sha }}
-          INPUT_PUBLISH: ${{ github.event.inputs.publish }}
-        run: |
-          set -euo pipefail
-          publish=false
-          if [ "$EVENT_NAME" = "push" ]; then
-            sha="$GITHUB_SHA"
-            version="${GITHUB_REF_NAME#v}"
-            publish=true # a pushed tag always gets its GitHub Release
-          else
-            sha="${INPUT_SHA:-$GITHUB_SHA}"
-            [ "$INPUT_PUBLISH" = "true" ] && publish=true
-            version="$INPUT_VERSION"
-          fi
-          grep -Eq '^[0-9a-f]{40}$' <<<"$sha" \
-            || { echo "::error::sha '$sha' is not a full commit id"; exit 1; }
-          git cat-file -e "${sha}^{commit}" 2>/dev/null \
-            || { echo "::error::commit $sha not found"; exit 1; }
-          if [ -z "$version" ]; then
-            # Compute from the squash-merge titles since the last tag, exactly as at the tip
-            # of main: check the history out at the release commit first.
-            git checkout --quiet --detach "$sha"
-            python3 .github/scripts/next_version.py --deps-bump patch | tee plan.txt
-            version="$(sed -n 's/^next=//p' plan.txt)"
-            if [ -z "$version" ]; then
-              echo "::notice::nothing releasable since the last tag; nothing to publish"
-            fi
-          fi
-          if [ -n "$version" ]; then
-            # helm requires SemVer2; reject a stray leading v or junk early.
-            grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$' <<<"$version" \
-              || { echo "::error::version '$version' is not SemVer (expected e.g. 1.2.3)"; exit 1; }
-            if [ "$publish" = "true" ] && [ "$EVENT_NAME" != "push" ] \
-               && git rev-parse --verify --quiet "refs/tags/v${version}" >/dev/null; then
-              echo "::error::tag v${version} already exists"; exit 1
-            fi
-          fi
-          {
-            echo "version=${version}"
-            echo "sha=${sha}"
-            echo "publish=${publish}"
-          } >> "$GITHUB_OUTPUT"
-          echo "Plan: version='${version}' sha=${sha} publish=${publish}"
-
   image:
     name: Build + push image (multi-arch)
-    needs: plan
-    if: needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: release # manual approval gate (required reviewers)
@@ -142,28 +50,35 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # needed to verify the release commit is on main
-          ref: ${{ needs.plan.outputs.sha }}
       - name: Verify the release commit is on main
-        env:
-          RELEASE_SHA: ${{ needs.plan.outputs.sha }}
         run: |
           set -euo pipefail
           git fetch --no-tags origin main
-          if ! git merge-base --is-ancestor "$RELEASE_SHA" origin/main; then
-            echo "::error::$RELEASE_SHA is not on main — refusing to publish a release from it"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main — refusing to publish a release from it"
             exit 1
           fi
       - name: Resolve version + tags
         id: ver
         env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          PUBLISH: ${{ needs.plan.outputs.publish }}
+          # Untrusted workflow_dispatch input goes through env, never into the script text.
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          # helm requires SemVer2; reject a stray leading v or junk early.
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$'; then
+            echo "::error::version '$VERSION' is not SemVer (expected e.g. 1.2.3)"; exit 1
+          fi
           TAGS="${IMAGE}:${VERSION}"
-          # Only move :latest when this run publishes the release (a pushed tag or the
-          # automation) — never for a manual dispatch built from an arbitrary commit.
-          if [ "$PUBLISH" = "true" ]; then
+          # Only move :latest for an actual tag push — never for a manual
+          # workflow_dispatch built from an untagged branch HEAD.
+          if [ "$EVENT_NAME" = "push" ]; then
             TAGS="${TAGS}"$'\n'"${IMAGE}:latest"
           fi
           {
@@ -206,7 +121,7 @@ jobs:
     name: Package + push Helm chart
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [plan, image]
+    needs: image
     permissions:
       contents: read
       packages: write # push the chart
@@ -219,7 +134,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.plan.outputs.sha }}
       - name: Install helm (pinned)
         run: |
           set -euo pipefail
@@ -260,17 +174,15 @@ jobs:
     name: Create GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [plan, image, chart]
-    if: needs.plan.outputs.publish == 'true' # only a pushed tag or the automation publishes
+    needs: [image, chart]
+    if: github.event_name == 'push' # only a real v* tag creates a Release
     permissions:
-      contents: write # create the tag + Release (the release-tag-protection ruleset allows Actions)
+      contents: write
       packages: read
-      actions: write # re-evaluate auto-release once this release is out
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ needs.plan.outputs.sha }}
       - name: Install helm (pinned)
         run: |
           set -euo pipefail
@@ -302,7 +214,6 @@ jobs:
           VERSION: ${{ needs.image.outputs.version }}
           IMG_DIGEST: ${{ needs.image.outputs.digest }}
           CHART_DIGEST: ${{ needs.chart.outputs.digest }}
-          RELEASE_SHA: ${{ needs.plan.outputs.sha }}
         run: |
           set -euo pipefail
           {
@@ -325,19 +236,8 @@ jobs:
             echo "- \`sbom.cdx.json\` — CycloneDX SBOM (what's included in the image)"
             echo "- \`frigate-lpr-${VERSION}.tgz\` — packaged Helm chart"
           } > notes.md
-          # For a pushed tag the tag already exists (--target is ignored); for the automation
-          # this creates the tag at the exact release commit. The PR titles since the last
-          # release are appended as generated notes.
           gh release create "v${VERSION}" \
             --title "v${VERSION}" \
-            --target "${RELEASE_SHA}" \
             --notes-file notes.md \
-            --generate-notes \
             "sbom.cdx.json#SBOM (CycloneDX)" \
             "dist/frigate-lpr-${VERSION}.tgz#Helm chart"
-      - name: Re-evaluate auto-release (merges that landed while this release ran)
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh workflow run auto-release.yml --ref main

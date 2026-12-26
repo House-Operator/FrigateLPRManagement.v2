@@ -23,8 +23,7 @@ Only the latest release receives security fixes.
   (`REQUIRE_PASSKEY_FOR_PRIVILEGED`); password-only sessions are read-only.
 - Set `FORWARDED_ALLOW_IPS` to your gateway/proxy so rate limits see real client IPs.
 - `/metrics` is disabled unless `METRICS_TOKEN` is set; `/api/docs` is disabled in prod.
-- Releases are cut automatically from merged PR titles (`auto-release.yml`), but each one still needs
-  approval in the `release` environment, and they carry signed build
+- Releases need approval in the `release` environment and carry signed build
   provenance: `gh attestation verify oci://ghcr.io/house-operator/frigate-lpr@<digest> --repo House-Operator/FrigateLPRManagement.v2`.
 - Plate and snapshot data is personal data; keep the DB and snapshot volume on
   encrypted storage and tune `RETENTION_DAYS`.

@@ -280,26 +280,10 @@ the app imports Frigate's plates into the DB, then adds DB plates that Frigate l
 
 ## Releases
 
-Releases are automatic: **merging a PR is the only human step** (plus the one-click approval of the
-`release` environment). On every merge to `main`, [`auto-release.yml`](.github/workflows/auto-release.yml)
-reads the squash-commit titles (= the PR titles) since the last `v*` tag and, if something releasable
-landed, dispatches [`release.yaml`](.github/workflows/release.yaml). That builds and publishes the
-multi-arch image and the Helm chart (SBOM + signed provenance) and creates the tag and the GitHub
-Release at the exact merge commit. The git tag is the version of record — no version-bump commits,
-`pyproject.toml` is not edited.
-
-| PR title | Release |
-|---|---|
-| `feat: …` / `feat(scope): …` | minor |
-| `fix:`, `perf:`, `revert:`, `security:`, `deps:`, `deps(docker):`, `deps(security):` | patch |
-| `feat!: …`, `fix!: …`, or a `BREAKING CHANGE:` footer | major (minor while below 1.0) |
-| `ci:`, `chore:`, `docs:`, `test:`, `build:`, `refactor:`, `style:` | none |
-
-The [`PR title`](.github/workflows/pr-title.yml) check rejects titles that are not Conventional
-Commits, because a title that does not parse would silently never ship. Run
-**Actions → Auto release → Run workflow** with `dry_run` to see the version it would pick; pushing a
-`v*` tag by hand still works as an escape hatch. Only one release runs at a time; merges that land
-meanwhile are picked up by the next run.
+Releases are **manual**. Push a `vX.Y.Z` tag (or dispatch the **Release** workflow with a `version`)
+and [`release.yaml`](.github/workflows/release.yaml) builds and publishes the multi-arch image and the
+Helm chart (SBOM + signed provenance) and creates the GitHub Release. The job runs in the `release`
+environment, which needs one reviewer approval, and only admins can create `v*` tags.
 
 ## Dependency updates (Dependabot)
 
