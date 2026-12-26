@@ -47,7 +47,7 @@ jobs:
         run: uv run pytest tests/release --no-cov
 
   unit:
-    name: Unit tests + coverage gate
+    name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -62,15 +62,19 @@ jobs:
       - run: uv sync --frozen
       - name: Generate a valid Fernet ENCRYPTION_KEY
         run: echo "ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
-      - name: Unit tests (pure policies/services, no I/O) with coverage gate
-        run: uv run pytest tests/unit --cov=app/domain --cov-report=term-missing --cov-report=xml --cov-fail-under=80
+      - name: Unit tests (in-memory fakes, no I/O)
+        env:
+          COVERAGE_FILE: .coverage.unit
+        run: uv run pytest tests/unit --cov=app --cov-report=
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-xml
-          path: coverage.xml
+          name: coverage-unit
+          path: .coverage.unit
+          include-hidden-files: true
+          retention-days: 7
 
   integration:
-    name: Integration + e2e smoke
+    name: Integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -110,10 +114,99 @@ jobs:
       - run: uv sync --frozen
       - name: Generate a valid Fernet ENCRYPTION_KEY
         run: echo "ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
-      - name: Integration tests
-        run: uv run pytest tests/integration -q
-      - name: E2E smoke tests
-        run: uv run pytest tests/e2e -q
+      - name: Integration tests (real Postgres + Redis)
+        env:
+          COVERAGE_FILE: .coverage.integration
+        run: uv run pytest tests/integration --cov=app --cov-report=
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-integration
+          path: .coverage.integration
+          include-hidden-files: true
+          retention-days: 7
+
+  e2e:
+    name: E2E tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: lpr
+          POSTGRES_PASSWORD: lpr
+          POSTGRES_DB: frigate_lpr
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lpr -d frigate_lpr"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+      mosquitto:
+        image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+        ports: ["1883:1883"]
+    env:
+      APP_ENV: dev
+      DATABASE_URL: postgresql+asyncpg://lpr:lpr@localhost:5432/frigate_lpr
+      REDIS_URL: redis://localhost:6379/0
+      SNAPSHOT_DIR: /tmp/snapshots
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --frozen
+      - name: Generate a valid Fernet ENCRYPTION_KEY
+        run: echo "ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
+      - name: E2E tests (full ASGI app, real Postgres + Redis + MQTT)
+        env:
+          COVERAGE_FILE: .coverage.e2e
+        run: uv run pytest tests/e2e --cov=app --cov-report=
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-e2e
+          path: .coverage.e2e
+          include-hidden-files: true
+          retention-days: 7
+
+  coverage:
+    name: Coverage gate (90%)
+    needs: [unit, integration, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --frozen
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - name: Combine the three layers and enforce the gate
+        # fail_under (90) lives in pyproject [tool.coverage.report]; the gate is on the
+        # union of unit + integration + e2e over the whole `app` package.
+        run: |
+          uv run coverage combine .coverage.unit .coverage.integration .coverage.e2e
+          uv run coverage report
+          uv run coverage xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: coverage.xml
 
   docker:
     name: Docker image builds
@@ -234,7 +327,7 @@ jobs:
 
   ci:
     name: ci
-    needs: [static, unit, integration, docker, chart, actionlint]
+    needs: [static, unit, integration, e2e, coverage, docker, chart, actionlint]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

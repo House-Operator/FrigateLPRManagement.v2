@@ -154,6 +154,8 @@ omit = ["app/main.py", "app/ingest.py", "app/retention.py", "app/interfaces/ui/*
 
 [tool.coverage.report]
 show_missing = true
+# Gate on the union of unit + integration + e2e (CI `coverage` job combines the three).
+fail_under = 90
 exclude_lines = [
     "pragma: no cover",
     "if TYPE_CHECKING:",
