@@ -1,3 +1,6 @@
-# Default code owners for the whole repository.
-# Auto-requests review from the org admins team on every PR.
+# Code owners for the FrigateLPRManagement.v2 repo.
+# https://docs.github.com/en/repositories/managing-your-repos-settings-and-features/customizing-your-repository/about-code-owners
+#
+# The admins team owns everything. The default-branch ruleset enforces it
+# ("Require review from Code Owners").
 * @House-Operator/admins
