@@ -15,13 +15,25 @@ name: Dependabot auto-merge
 
 on:
   pull_request:
+  # Code-owner review is required, so a Dependabot PR can only merge after an
+  # approval, which arrives after this workflow's first run: run again on it.
+  pull_request_review:
+    types: [submitted]
 
 permissions: {}
+
+# One run per PR; a new event (approval, new commit) supersedes the one still
+# waiting for checks.
+concurrency:
+  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   automerge:
     name: Enable auto-merge
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (github.event_name == 'pull_request' || github.event.review.state == 'approved')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -41,7 +53,9 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
           set -euo pipefail
-          gh pr merge --auto --squash "$PR_URL"
+          # Re-runs (approval event) find auto-merge already armed: only that case is tolerated.
+          gh pr merge --auto --squash "$PR_URL" \
+            || [ -n "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest.enabledAt // empty')" ]
 
           # Wait for the required checks; leave the PR alone if one fails.
           if ! gh pr checks "$PR_URL" --required --watch --interval 30; then
@@ -67,9 +81,13 @@ jobs:
           fi
 
           # shellcheck disable=SC2016
-          gh api graphql \
+          # Not mergeable yet (code-owner approval missing) or no merge queue on
+          # this repo: not an error, the approval event runs this job again.
+          if ! gh api graphql \
             -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{state position}}}' \
-            -f id="$node_id"
+            -f id="$node_id"; then
+            echo "::warning::PR was not enqueued (waiting for a code-owner approval, or this repo has no merge queue)"
+          fi
 
       - name: Flag major updates for review
         if: steps.meta.outputs.update-type == 'version-update:semver-major'
