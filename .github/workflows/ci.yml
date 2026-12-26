@@ -268,14 +268,16 @@ jobs:
           done
           [ "$code" = "200" ] || { echo "::error::/health/ready never became 200 (last: $code)"; exit 1; }
           curl -fsS http://127.0.0.1:8000/health/live
-          curl -fsS http://127.0.0.1:8000/health/status | grep -q '"operational":true'
+          status="$(curl -fsS http://127.0.0.1:8000/health/status)"
+          grep -Eq '"operational":\s*true' <<<"$status"
           # The login page renders and the API refuses anonymous access.
           curl -fsS -o /dev/null http://127.0.0.1:8000/login
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/plates)" = "401" ]
           # A real login against the freshly migrated database.
-          curl -fsS -c jar.txt -H 'content-type: application/json' \
+          login="$(curl -fsS -c jar.txt -H 'content-type: application/json' \
             -d '{"email":"smoke@example.com","password":"container-smoke-pass-1"}' \
-            http://127.0.0.1:8000/api/v1/auth/login | grep -q '"role":"admin"'
+            http://127.0.0.1:8000/api/v1/auth/login)"
+          grep -Eq '"role":\s*"admin"' <<<"$login"
       - name: Container logs
         if: always()
         run: docker logs lpr 2>&1 | tail -80 || true
