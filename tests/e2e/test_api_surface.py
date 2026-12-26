@@ -76,8 +76,10 @@ async def test_user_management_lifecycle_and_role_gating(running_app: object) ->
         )
         assert denied.status_code == 401  # inactive accounts cannot sign in
 
-        assert (await admin.delete(f"{API}/users/{operator['id']}")).status_code == 204
-        assert (await admin.put(f"{API}/users/999999", json={"role": "viewer"})).status_code == 404
+        resp = await admin.delete(f"{API}/users/{operator['id']}")
+        assert resp.status_code == 204
+        resp = await admin.put(f"{API}/users/999999", json={"role": "viewer"})
+        assert resp.status_code == 404
 
         weak = await admin.post(
             f"{API}/users",
@@ -90,10 +92,14 @@ async def test_non_admin_roles_are_rejected_on_admin_endpoints(running_app: obje
     async with _admin(running_app) as admin:
         await _create_user(admin, "op@example.com", "operator")
     async with _login_as(running_app, "op@example.com") as op:
-        assert (await op.get(f"{API}/users")).status_code == 403
-        assert (await op.get(f"{API}/config/mqtt")).status_code == 403
-        assert (await op.get(f"{API}/plates/export")).status_code == 403
-        assert (await op.delete(f"{API}/recognitions")).status_code == 403
+        resp = await op.get(f"{API}/users")
+        assert resp.status_code == 403
+        resp = await op.get(f"{API}/config/mqtt")
+        assert resp.status_code == 403
+        resp = await op.get(f"{API}/plates/export")
+        assert resp.status_code == 403
+        resp = await op.delete(f"{API}/recognitions")
+        assert resp.status_code == 403
         assert (await op.get(f"{API}/plates")).status_code == 200  # operators can read
 
 
@@ -107,8 +113,10 @@ async def test_last_admin_cannot_be_demoted_or_deleted(running_app: object) -> N
             403,
             409,
         )
-        assert (await admin.delete(f"{API}/users/{me['id']}")).status_code in (400, 403, 409)
-        assert (await admin.get(f"{API}/auth/me")).json()["role"] == "admin"
+        resp = await admin.delete(f"{API}/users/{me['id']}")
+        assert resp.status_code in (400, 403, 409)
+        resp = await admin.get(f"{API}/auth/me")
+        assert resp.json()["role"] == "admin"
 
 
 # ---------------------------------------------------------------------------- plates
@@ -136,7 +144,8 @@ async def test_plate_update_delete_and_ownership_scoping(running_app: object) ->
 
         got = await admin.get(f"{API}/plates/{mine['id']}")
         assert got.json()["normalized_plate_number"] == "CA1111AA"
-        assert (await admin.get(f"{API}/plates/424242")).status_code == 404
+        resp = await admin.get(f"{API}/plates/424242")
+        assert resp.status_code == 404
 
         patched = await admin.put(
             f"{API}/plates/{theirs['id']}",
@@ -149,15 +158,19 @@ async def test_plate_update_delete_and_ownership_scoping(running_app: object) ->
     async with _login_as(running_app, "owner@example.com") as owner_client:
         page = (await owner_client.get(f"{API}/plates")).json()
         assert [p["id"] for p in page["items"]] == [mine["id"]]  # scoped to own plates
-        assert (await owner_client.get(f"{API}/plates/{theirs['id']}")).status_code in (403, 404)
+        resp = await owner_client.get(f"{API}/plates/{theirs['id']}")
+        assert resp.status_code in (403, 404)
         assert (
             await owner_client.put(f"{API}/plates/{theirs['id']}", json={"owner_name": "hax"})
         ).status_code in (403, 404)
-        assert (await owner_client.delete(f"{API}/plates/{theirs['id']}")).status_code in (403, 404)
+        resp = await owner_client.delete(f"{API}/plates/{theirs['id']}")
+        assert resp.status_code in (403, 404)
 
     async with _admin_again(running_app) as admin:
-        assert (await admin.delete(f"{API}/plates/{theirs['id']}")).status_code == 204
-        assert (await admin.get(f"{API}/plates/{theirs['id']}")).status_code == 404
+        resp = await admin.delete(f"{API}/plates/{theirs['id']}")
+        assert resp.status_code == 204
+        resp = await admin.get(f"{API}/plates/{theirs['id']}")
+        assert resp.status_code == 404
 
 
 @asynccontextmanager
@@ -244,7 +257,8 @@ async def test_frigate_sync_endpoints_against_a_stub_frigate(running_app: object
         assert exported.json()["status"] == "ok"
         synced = await admin.post(f"{API}/plates/frigate/sync")
         assert synced.json()["status"] == "ok"
-        assert (await admin.post(f"{API}/plates/frigate/restart")).json()["status"] == "ok"
+        resp = await admin.post(f"{API}/plates/frigate/restart")
+        assert resp.json()["status"] == "ok"
 
 
 # ---------------------------------------------------------------------------- config
@@ -308,7 +322,8 @@ async def test_esphome_config_roundtrip_and_blocked_host(
         saved = await admin.put(f"{API}/config/esphome", json=body)
         assert saved.status_code == 200, saved.text
         assert saved.json()["host"] == "garage.example.com"
-        assert (await admin.get(f"{API}/config/esphome")).json()["api_key_configured"] is False
+        resp = await admin.get(f"{API}/config/esphome")
+        assert resp.json()["api_key_configured"] is False
 
         container = running_app.state.container  # type: ignore[attr-defined]
 
@@ -327,10 +342,13 @@ async def test_esphome_config_roundtrip_and_blocked_host(
 
 
 async def test_frigate_config_requires_a_working_url_and_tests_connection(
-    running_app: object,
+    running_app: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fake(request: Request) -> Response:
         return Response(200, text="0.16.0")
+
+    def stub_client(*args: Any, **kwargs: Any) -> AsyncClient:
+        return AsyncClient(*args, transport=MockTransport(fake), **kwargs)
 
     async with _admin(running_app) as admin:
         bad_scheme = await admin.put(
@@ -338,28 +356,23 @@ async def test_frigate_config_requires_a_working_url_and_tests_connection(
         )
         assert bad_scheme.status_code == 400
 
-        import app.infrastructure.connectivity as conn  # noqa: PLC0415
-
-        real = conn.httpx.AsyncClient
-        conn.httpx.AsyncClient = lambda *a, **k: real(*a, transport=MockTransport(fake), **k)  # type: ignore[assignment,misc]
-        try:
-            ok = await admin.post(
-                f"{API}/config/frigate/test", json={"frigate_base_url": "http://frigate.test:5000"}
-            )
-            assert ok.status_code == 200
-            assert ok.json()["ok"] is True
-            saved = await admin.put(
-                f"{API}/config/frigate",
-                json={
-                    "frigate_base_url": "http://frigate.test:5000",
-                    "cameras": [{"name": "gate", "min_score": 0.7}],
-                    "global_min_score": 0.5,
-                },
-            )
-            assert saved.status_code == 200, saved.text
-            assert saved.json()["cameras"] == [{"name": "gate", "min_score": 0.7}]
-        finally:
-            conn.httpx.AsyncClient = real  # type: ignore[misc]
+        # Only the connectivity probe talks to "Frigate"; the test's own client is untouched.
+        monkeypatch.setattr("app.infrastructure.connectivity.httpx.AsyncClient", stub_client)
+        ok = await admin.post(
+            f"{API}/config/frigate/test", json={"frigate_base_url": "http://frigate.test:5000"}
+        )
+        assert ok.status_code == 200
+        assert ok.json()["ok"] is True
+        saved = await admin.put(
+            f"{API}/config/frigate",
+            json={
+                "frigate_base_url": "http://frigate.test:5000",
+                "cameras": [{"name": "gate", "min_score": 0.7}],
+                "global_min_score": 0.5,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["cameras"] == [{"name": "gate", "min_score": 0.7}]
 
 
 # ---------------------------------------------------------------- garage + recognitions
@@ -386,7 +399,8 @@ async def test_garage_status_commands_and_activity(running_app: object) -> None:
 
         closed = await admin.post(f"{API}/garage/close")
         assert closed.status_code == 200, closed.text
-        assert (await admin.post(f"{API}/garage/close")).status_code == 429
+        resp = await admin.post(f"{API}/garage/close")
+        assert resp.status_code == 429
 
         activity = await admin.get(f"{API}/garage/activity")
         assert activity.status_code == 200
@@ -413,13 +427,17 @@ async def test_recognition_history_snapshot_and_deletion(running_app: object) ->
         snapshot = await admin.get(f"{API}/recognitions/{rec['id']}/snapshot")
         assert snapshot.status_code == 200
         assert snapshot.content.startswith(b"\xff\xd8\xff")
-        assert (await admin.get(f"{API}/recognitions/999999")).status_code == 404
+        resp = await admin.get(f"{API}/recognitions/999999")
+        assert resp.status_code == 404
 
-        assert (await admin.delete(f"{API}/recognitions/{rec['id']}")).status_code == 204
-        assert (await admin.get(f"{API}/recognitions/{rec['id']}")).status_code == 404
+        resp = await admin.delete(f"{API}/recognitions/{rec['id']}")
+        assert resp.status_code == 204
+        resp = await admin.get(f"{API}/recognitions/{rec['id']}")
+        assert resp.status_code == 404
         cleared = await admin.delete(f"{API}/recognitions")
         assert cleared.json() == {"deleted": 1}
-        assert (await admin.get(f"{API}/recognitions")).json()["total"] == 0
+        resp = await admin.get(f"{API}/recognitions")
+        assert resp.json()["total"] == 0
 
 
 async def test_recognitions_are_scoped_to_the_plate_owner(running_app: object) -> None:
@@ -438,8 +456,10 @@ async def test_recognitions_are_scoped_to_the_plate_owner(running_app: object) -
     async with _login_as(running_app, "scoped@example.com") as viewer:
         mine = (await viewer.get(f"{API}/recognitions")).json()
         assert [r["plate_number"] for r in mine["items"]] == ["CA3333OO"]
-        assert (await viewer.get(f"{API}/recognitions/{foreign}")).status_code in (403, 404)
-        assert (await viewer.get(f"{API}/recognitions/{foreign}/snapshot")).status_code in (
+        resp = await viewer.get(f"{API}/recognitions/{foreign}")
+        assert resp.status_code in (403, 404)
+        resp = await viewer.get(f"{API}/recognitions/{foreign}/snapshot")
+        assert resp.status_code in (
             403,
             404,
         )

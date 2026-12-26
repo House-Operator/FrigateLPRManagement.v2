@@ -147,11 +147,13 @@ async def test_register_login_and_manage_a_passkey(challenges: Any) -> None:
         user = await _make_user(uow_factory)
         device = SoftwareAuthenticator()
 
-        assert await service.has_passkey(user) is False
+        result = await service.has_passkey(user)
+        assert result is False
         options = await service.begin_registration(user)
         passkey = await service.complete_registration(user, device.register(options), "laptop")
         assert (passkey.device_name, passkey.user_id) == ("laptop", user.id)
-        assert await service.has_passkey(user) is True
+        result = await service.has_passkey(user)
+        assert result is True
         assert [p.id for p in await service.list_passkeys(user)] == [passkey.id]
 
         # The registration challenge is single-use.
@@ -173,7 +175,8 @@ async def test_register_login_and_manage_a_passkey(challenges: Any) -> None:
             await service.complete_authentication(session_key, device.login(login_options))
 
         await service.delete_passkey(user, passkey.id)
-        assert await service.has_passkey(user) is False
+        result = await service.has_passkey(user)
+        assert result is False
         with pytest.raises(AuthenticationError, match="not found"):
             await service.delete_passkey(user, passkey.id)
 
@@ -188,7 +191,7 @@ async def test_registration_is_rejected_for_wrong_origin_or_garbage(challenges: 
         with pytest.raises(AuthenticationError, match="could not be verified"):
             await service.complete_registration(user, device.register(options, "http://evil.test"))
 
-        options = await service.begin_registration(user)
+        await service.begin_registration(user)  # arm a fresh challenge
         with pytest.raises(AuthenticationError, match="could not be verified"):
             await service.complete_registration(user, "not json")
 
@@ -208,13 +211,13 @@ async def test_authentication_failures(challenges: Any) -> None:
         with pytest.raises(AuthenticationError, match="expired or not started"):
             await service.complete_authentication("never-issued", "{}")
 
-        options, key = await service.begin_authentication()
+        _, key = await service.begin_authentication()
         with pytest.raises(AuthenticationError, match="malformed"):
             await service.complete_authentication(key, "not json")
-        options, key = await service.begin_authentication()
+        _, key = await service.begin_authentication()
         with pytest.raises(AuthenticationError, match="malformed"):
             await service.complete_authentication(key, "[1, 2]")
-        options, key = await service.begin_authentication()
+        _, key = await service.begin_authentication()
         with pytest.raises(AuthenticationError, match="malformed"):
             await service.complete_authentication(key, json.dumps({"rawId": 5}))
 

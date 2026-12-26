@@ -27,7 +27,8 @@ async def test_storage_save_load_delete_roundtrip(tmp_path: Path) -> None:
     saved = await storage.save(42, b"jpeg-bytes", "image/jpeg")
     assert saved.storage_path.endswith("recognition-42.jpg")
     assert saved.size_bytes == len(b"jpeg-bytes")
-    assert await storage.load(saved.storage_path) == b"jpeg-bytes"
+    result = await storage.load(saved.storage_path)
+    assert result == b"jpeg-bytes"
     await storage.delete(saved.storage_path)
     await storage.delete(saved.storage_path)  # idempotent
     with pytest.raises(FileNotFoundError):
@@ -54,13 +55,16 @@ async def test_storage_blocks_path_traversal(tmp_path: Path) -> None:
 
 async def test_storage_availability_usage_and_listing(tmp_path: Path) -> None:
     storage = FilesystemSnapshotStorage(tmp_path)
-    assert await storage.available() is True
-    assert await FilesystemSnapshotStorage(tmp_path / "missing").available() is False
+    result = await storage.available()
+    assert result is True
+    result = await FilesystemSnapshotStorage(tmp_path / "missing").available()
+    assert result is False
     usage = await storage.usage()
     assert usage is not None
     assert usage.total_bytes > 0
     assert 0.0 <= usage.percent <= 100.0
-    assert await FilesystemSnapshotStorage(tmp_path / "missing").usage() is None
+    result = await FilesystemSnapshotStorage(tmp_path / "missing").usage()
+    assert result is None
     await storage.save(1, b"abc", "image/jpeg")
     files = await storage.list_files()
     assert [f.size_bytes for f in files] == [3]
@@ -104,7 +108,8 @@ async def test_provider_prefers_event_snapshot(monkeypatch: pytest.MonkeyPatch) 
     provider = FrigateSnapshotProvider(
         cache=MqttSnapshotCache(FakeClock()), base_url_source=lambda: "http://frigate:5000/"
     )
-    assert await provider.fetch("garage", "ev1") == b"event-jpg"
+    result = await provider.fetch("garage", "ev1")
+    assert result == b"event-jpg"
     assert seen == ["/api/events/ev1/snapshot.jpg"]
 
 
@@ -120,20 +125,24 @@ async def test_provider_falls_back_to_camera_then_mqtt(monkeypatch: pytest.Monke
     _mock_http(monkeypatch, snap, handler)
     cache = MqttSnapshotCache(FakeClock())
     provider = FrigateSnapshotProvider(cache=cache, base_url_source=lambda: "http://f")
-    assert await provider.fetch("garage", "ev1") == b"camera-jpg"
+    result = await provider.fetch("garage", "ev1")
+    assert result == b"camera-jpg"
     assert calls == ["/api/events/ev1/snapshot.jpg", "/api/garage/car/snapshot.jpg"]
 
     _mock_http(monkeypatch, snap, lambda _r: httpx.Response(500))
     cache.put("garage", b"mqtt-jpg")
-    assert await provider.fetch("garage", "ev1") == b"mqtt-jpg"
+    result = await provider.fetch("garage", "ev1")
+    assert result == b"mqtt-jpg"
 
 
 async def test_provider_without_base_url_uses_mqtt_only() -> None:
     cache = MqttSnapshotCache(FakeClock())
     provider = FrigateSnapshotProvider(cache=cache, base_url_source=lambda: None)
-    assert await provider.fetch("garage", "e") is None
+    result = await provider.fetch("garage", "e")
+    assert result is None
     cache.put("garage", b"x")
-    assert await provider.fetch("garage", "e") == b"x"
+    result = await provider.fetch("garage", "e")
+    assert result == b"x"
 
 
 # ------------------------------------------------------------------------ _reason
@@ -165,7 +174,8 @@ def test_reason_http_status() -> None:
 
 # ------------------------------------------------------------------- frigate probe
 async def test_frigate_probe_variants(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert (await conn.test_frigate(FrigateConfig())).ok is False
+    resp = await conn.test_frigate(FrigateConfig())
+    assert resp.ok is False
 
     def ok(req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="0.16.1")
@@ -174,7 +184,8 @@ async def test_frigate_probe_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = FrigateConfig(frigate_base_url="http://frigate:5000/")
     res = await conn.test_frigate(cfg)
     assert (res.ok, "0.16.1" in res.detail) == (True, True)
-    assert (await conn.test_frigate(cfg, check_config_access=True)).ok is True
+    resp = await conn.test_frigate(cfg, check_config_access=True)
+    assert resp.ok is True
 
     def config_denied(req: httpx.Request) -> httpx.Response:
         return httpx.Response(401 if req.url.path.endswith("raw") else 200, text="v")
@@ -206,11 +217,13 @@ class _FakeMqttClient:
 
 
 async def test_mqtt_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert (await conn.test_mqtt(MqttConfig())).ok is False
+    resp = await conn.test_mqtt(MqttConfig())
+    assert resp.ok is False
     monkeypatch.setattr(conn.aiomqtt, "Client", _FakeMqttClient)
     cfg = MqttConfig(enabled=True, host="broker", tls_enabled=True, tls_ca_cert="/ca.pem")
     _FakeMqttClient.outcome = None
-    assert (await conn.test_mqtt(cfg)).ok is True
+    resp = await conn.test_mqtt(cfg)
+    assert resp.ok is True
     _FakeMqttClient.outcome = aiomqtt.MqttError("auth")
     res = await conn.test_mqtt(cfg)
     assert (res.ok, "MQTT error" in res.detail) == (False, True)
@@ -245,7 +258,8 @@ class _FakeApi:
 
 
 async def test_esphome_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert (await conn.test_esphome(EsphomeConfig())).ok is False
+    resp = await conn.test_esphome(EsphomeConfig())
+    assert resp.ok is False
     monkeypatch.setattr(conn, "APIClient", _FakeApi)
     monkeypatch.setattr(conn, "CoverInfo", _FakeCover)
     cfg = EsphomeConfig(host="door.local")
@@ -260,7 +274,8 @@ async def test_esphome_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (res.ok, "Garage" in res.detail) == (True, True)
 
     _FakeApi.connect_error = ConnectionRefusedError()
-    assert (await conn.test_esphome(cfg)).ok is False
+    resp = await conn.test_esphome(cfg)
+    assert resp.ok is False
     _FakeApi.connect_error = TimeoutError()
     assert "Timed out" in (await conn.test_esphome(cfg)).detail
     assert _FakeApi.disconnected == 4  # always disconnects, even on failure

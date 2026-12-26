@@ -261,23 +261,34 @@ jobs:
       - name: Probe the running container
         run: |
           set -euo pipefail
+          base=http://127.0.0.1:8000
+          # Print the response on any failed expectation so the cause is visible in the log.
+          fail() { echo "::error::$1"; echo "--- response ---"; echo "$2"; exit 1; }
+          code=000
           for _ in $(seq 1 60); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health/ready || true)"
+            code="$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready" || true)"
             [ "$code" = "200" ] && break
             sleep 2
           done
-          [ "$code" = "200" ] || { echo "::error::/health/ready never became 200 (last: $code)"; exit 1; }
-          curl -fsS http://127.0.0.1:8000/health/live
-          status="$(curl -fsS http://127.0.0.1:8000/health/status)"
-          grep -Eq '"operational":\s*true' <<<"$status"
+          [ "$code" = "200" ] || fail "/health/ready never became 200 (last: $code)" ""
+          live="$(curl -sS -w ' [HTTP %{http_code}]' "$base/health/live")"
+          grep -q 'HTTP 200' <<<"$live" || fail "/health/live is not 200" "$live"
+          status="$(curl -sS -w ' [HTTP %{http_code}]' "$base/health/status")"
+          grep -Eq '"operational":\s*true.*HTTP 200' <<<"$status" || fail "/health/status is not operational" "$status"
           # The login page renders and the API refuses anonymous access.
-          curl -fsS -o /dev/null http://127.0.0.1:8000/login
-          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/plates)" = "401" ]
-          # A real login against the freshly migrated database.
-          login="$(curl -fsS -c jar.txt -H 'content-type: application/json' \
+          page="$(curl -sS -o /dev/null -w '%{http_code}' "$base/login")"
+          [ "$page" = "200" ] || fail "/login returned $page" ""
+          anon="$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/v1/plates")"
+          [ "$anon" = "401" ] || fail "anonymous /api/v1/plates returned $anon, expected 401" ""
+          # A real login with the bootstrap admin the container created from ADMIN_EMAIL /
+          # ADMIN_PASSWORD, against the freshly migrated database. A password-only session is
+          # restricted to the viewer role by default (privileged roles need a passkey), so assert
+          # on the account, not the role.
+          login="$(curl -sS -w ' [HTTP %{http_code}]' -H 'content-type: application/json' \
             -d '{"email":"smoke@example.com","password":"container-smoke-pass-1"}' \
-            http://127.0.0.1:8000/api/v1/auth/login)"
-          grep -Eq '"role":\s*"admin"' <<<"$login"
+            "$base/api/v1/auth/login")"
+          grep -Eq '"email":\s*"smoke@example.com".*HTTP 200' <<<"$login" \
+            || fail "bootstrap-admin login failed" "$login"
       - name: Container logs
         if: always()
         run: docker logs lpr 2>&1 | tail -80 || true

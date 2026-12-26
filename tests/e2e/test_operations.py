@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import types
+from typing import Any
 
 import pytest
-from httpx import MockTransport, Request, Response
+from httpx import AsyncClient, MockTransport, Request, Response
 from tests.e2e.helpers import client_for, login_and_rotate
 
 from app.domain.models.config import EsphomeConfig, FrigateConfig, MqttConfig
@@ -28,7 +29,8 @@ async def _set_config(app: object, **configs: object) -> None:
 
 async def test_readiness_and_status_when_nothing_is_configured(running_app: object) -> None:
     async with client_for(running_app) as client:
-        assert (await client.get("/health/ready")).status_code == 200
+        resp = await client.get("/health/ready")
+        assert resp.status_code == 200
         status = await client.get("/health/status")
         assert (status.status_code, status.json()) == (200, {"operational": True})
     health = await running_app.state.container.health_status()  # type: ignore[attr-defined]
@@ -48,34 +50,36 @@ async def test_readiness_goes_unavailable_when_a_configured_dependency_is_down(
     container = running_app.state.container  # type: ignore[attr-defined]
     container.cover._config = container.config.esphome
     async with client_for(running_app) as client:
-        assert (await client.get("/health/ready")).status_code == 503
-        assert (await client.get("/health/status")).status_code == 503
+        resp = await client.get("/health/ready")
+        assert resp.status_code == 503
+        resp = await client.get("/health/status")
+        assert resp.status_code == 503
     health = await container.health_status()
     assert health["mqtt"] == "error"
     assert health["esphome"] == "error"
 
 
-async def test_frigate_health_is_probed_and_cached(running_app: object) -> None:
+async def test_frigate_health_is_probed_and_cached(
+    running_app: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
     calls: list[str] = []
 
     def fake(request: Request) -> Response:
         calls.append(request.url.path)
         return Response(200, text="0.16.0")
 
-    import app.infrastructure.connectivity as conn  # noqa: PLC0415
+    def stub_client(*args: Any, **kwargs: Any) -> AsyncClient:
+        return AsyncClient(*args, transport=MockTransport(fake), **kwargs)
 
-    real = conn.httpx.AsyncClient
-    conn.httpx.AsyncClient = lambda *a, **k: real(*a, transport=MockTransport(fake), **k)  # type: ignore[assignment,misc]
-    try:
-        await _set_config(
-            running_app, frigate=FrigateConfig(frigate_base_url="http://frigate.test:5000")
-        )
-        container = running_app.state.container  # type: ignore[attr-defined]
-        assert (await container.health_status())["frigate"] == "ok"
-        await container.health_status()
-        assert calls.count("/api/version") == 1  # second call served from the 15 s cache
-    finally:
-        conn.httpx.AsyncClient = real  # type: ignore[misc]
+    monkeypatch.setattr("app.infrastructure.connectivity.httpx.AsyncClient", stub_client)
+    await _set_config(
+        running_app, frigate=FrigateConfig(frigate_base_url="http://frigate.test:5000")
+    )
+    container = running_app.state.container  # type: ignore[attr-defined]
+    health = await container.health_status()
+    assert health["frigate"] == "ok"
+    await container.health_status()
+    assert calls.count("/api/version") == 1  # second call served from the 15 s cache
 
 
 async def test_metrics_endpoint_exposes_datastore_statistics(running_app: object) -> None:

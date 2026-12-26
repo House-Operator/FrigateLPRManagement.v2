@@ -48,9 +48,7 @@ def test_weak_passwords_are_rejected(bad: str) -> None:
 def test_common_password_denylist_applies_even_when_long_enough(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import app.core.security as sec  # noqa: PLC0415
-
-    monkeypatch.setattr(sec, "MIN_PASSWORD_LENGTH", 4)
+    monkeypatch.setattr("app.core.security.MIN_PASSWORD_LENGTH", 4)
     with pytest.raises(WeakPasswordError, match="too common"):
         validate_password_strength("PassWord")
     validate_password_strength(GOOD)
@@ -127,7 +125,8 @@ async def test_change_password_policy_unknown_user_logout_and_load(
     with pytest.raises(EntityNotFound):
         await service.change_password(424242, GOOD + "!")
     assert (await service.load_user(user.id)) is not None
-    assert await service.load_user(424242) is None
+    result = await service.load_user(424242)
+    assert result is None
     await service.record_logout(user.id)
     await service.record_logout(424242)  # unknown id is still audited, without notes
     async with uow_factory() as uow:
@@ -141,8 +140,10 @@ async def test_bootstrap_refuses_weak_operator_password(
     service = AuthService(uow_factory=uow_factory)
     with pytest.raises(PasswordPolicyViolation):
         await service.bootstrap_admin("admin@example.com", "short")
-    assert await service.bootstrap_admin("admin@example.com", GOOD) is not None
-    assert await service.bootstrap_admin("again@example.com", GOOD) is None  # idempotent
+    result = await service.bootstrap_admin("admin@example.com", GOOD)
+    assert result is not None
+    again = await service.bootstrap_admin("again@example.com", GOOD)
+    assert again is None  # idempotent
 
 
 # -------------------------------------------------------------------- user service
@@ -166,7 +167,8 @@ async def test_user_service_guards(uow_factory: FakeUnitOfWorkFactory) -> None:
         await service.update(admin, 424242, role=Role.VIEWER)
     with pytest.raises(EntityNotFound):
         await service.delete(admin, 424242)
-    assert (await service.update(admin, viewer.id, is_active=False)).is_active is False
+    resp = await service.update(admin, viewer.id, is_active=False)
+    assert resp.is_active is False
     # Reactivating / re-promoting never trips the last-admin guard.
     assert (
         await service.update(admin, viewer.id, is_active=True, role=Role.ADMIN)

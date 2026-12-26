@@ -12,8 +12,6 @@ import aiomqtt
 import pytest
 from aioesphomeapi import APIConnectionError, CoverInfo, CoverOperation, CoverState
 
-import app.infrastructure.esphome.cover as cover_mod
-import app.infrastructure.mqtt.ingest as mqtt_mod
 from app.domain.models.config import EsphomeConfig, FrigateConfig, MqttConfig
 from app.domain.values.enums import DoorState
 from app.domain.values.results import DeviceUnavailable, NotConfigured
@@ -61,7 +59,7 @@ def api(monkeypatch: pytest.MonkeyPatch) -> type[FakeApiClient]:
     FakeApiClient.instances = []
     FakeApiClient.connect_error = None
     FakeApiClient.command_error = None
-    monkeypatch.setattr(cover_mod, "APIClient", FakeApiClient)
+    monkeypatch.setattr("app.infrastructure.esphome.cover.APIClient", FakeApiClient)
     return FakeApiClient
 
 
@@ -123,7 +121,8 @@ async def test_cover_maps_device_state(
 async def test_cover_before_first_state_reports_disconnected(api: type[FakeApiClient]) -> None:
     cover = EsphomeCover(_cover_cfg())
     await cover.connect()
-    assert (await cover.get_snapshot()).state is DoorState.DISCONNECTED
+    resp = await cover.get_snapshot()
+    assert resp.state is DoorState.DISCONNECTED
 
 
 async def test_cover_connect_failure_is_reported_not_raised(api: type[FakeApiClient]) -> None:
@@ -276,7 +275,7 @@ async def test_run_connects_dispatches_and_reloads(monkeypatch: pytest.MonkeyPat
             {"type": "lpr", "plate": "CA1234AB", "camera": "gate", "id": "e1"},
         )
     ]
-    monkeypatch.setattr(mqtt_mod.aiomqtt, "Client", FakeMqttClient)
+    monkeypatch.setattr("app.infrastructure.mqtt.ingest.aiomqtt.Client", FakeMqttClient)
     cfg = MqttConfig(
         enabled=True, host="broker", username="u", password="p", tls_enabled=True, tls_insecure=True
     )
@@ -308,7 +307,7 @@ async def test_run_connects_dispatches_and_reloads(monkeypatch: pytest.MonkeyPat
 async def test_run_backs_off_after_connection_error(monkeypatch: pytest.MonkeyPatch) -> None:
     FakeMqttClient.created = []
     FakeMqttClient.fail_connect = True
-    monkeypatch.setattr(mqtt_mod.aiomqtt, "Client", FakeMqttClient)
+    monkeypatch.setattr("app.infrastructure.mqtt.ingest.aiomqtt.Client", FakeMqttClient)
     ingest, _, _ = _make_ingest(MqttConfig(enabled=True, host="broker"))
     stop = asyncio.Event()
     task = asyncio.create_task(ingest.run(stop))

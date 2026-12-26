@@ -33,9 +33,12 @@ async def test_user_repository_crud_and_admin_count() -> None:
         async with uow_factory() as uow:
             assert (await uow.users.get(admin.id)) == admin
             assert (await uow.users.get_by_email("c@example.com")) == viewer
-            assert await uow.users.get(424242) is None
-            assert await uow.users.get_by_email("nobody@example.com") is None
-            assert await uow.users.count() == 3
+            result = await uow.users.get(424242)
+            assert result is None
+            result = await uow.users.get_by_email("nobody@example.com")
+            assert result is None
+            result = await uow.users.count()
+            assert result == 3
             assert await uow.users.count_active_admins() == 1  # the inactive admin is excluded
             assert [u.id for u in await uow.users.list_all(limit=2)] == [admin.id, admin.id + 1]
             assert [u.id for u in await uow.users.list_all(limit=5, offset=2)] == [viewer.id]
@@ -50,7 +53,8 @@ async def test_user_repository_crud_and_admin_count() -> None:
             await uow.users.delete(viewer.id)
             await uow.users.delete(viewer.id)  # deleting twice is a no-op
         async with uow_factory() as uow:
-            assert await uow.users.get(viewer.id) is None
+            result = await uow.users.get(viewer.id)
+            assert result is None
 
 
 async def test_plate_repository_queries_update_and_delete() -> None:
@@ -77,10 +81,14 @@ async def test_plate_repository_queries_update_and_delete() -> None:
 
         async with uow_factory() as uow:
             assert (await uow.plates.get(one.id)) == one
-            assert await uow.plates.get(424242) is None
-            assert await uow.plates.get_by_normalized("NOPE") is None
-            assert await uow.plates.count() == 2
-            assert await uow.plates.count(owner_id=owner.id) == 1
+            result = await uow.plates.get(424242)
+            assert result is None
+            result = await uow.plates.get_by_normalized("NOPE")
+            assert result is None
+            result = await uow.plates.count()
+            assert result == 2
+            result = await uow.plates.count(owner_id=owner.id)
+            assert result == 1
             assert [p.id for p in await uow.plates.list_all(owner_id=owner.id)] == [one.id]
             assert {p.id for p in await uow.plates.list_all(limit=1, offset=0)} <= {one.id, two.id}
             assert [p.id for p in await uow.plates.all_enabled()] == [one.id]
@@ -103,15 +111,19 @@ async def test_plate_repository_queries_update_and_delete() -> None:
             await uow.plates.delete(two.id)
             await uow.plates.delete(two.id)  # idempotent
         async with uow_factory() as uow:
-            assert await uow.plates.get(two.id) is None
+            result = await uow.plates.get(two.id)
+            assert result is None
 
 
 async def test_config_repository_defaults_roundtrip_and_secret_semantics() -> None:
     async with real_stack(require_database_url()) as uow_factory:
         async with uow_factory() as uow:  # rows are created lazily with defaults
-            assert (await uow.config.get_mqtt()).host == ""
-            assert (await uow.config.get_frigate()).cameras == ()
-            assert (await uow.config.get_esphome()).api_key is None
+            resp = await uow.config.get_mqtt()
+            assert resp.host == ""
+            resp = await uow.config.get_frigate()
+            assert resp.cameras == ()
+            resp = await uow.config.get_esphome()
+            assert resp.api_key is None
 
         async with uow_factory() as uow:
             await uow.config.set_mqtt(
@@ -148,11 +160,14 @@ async def test_config_repository_defaults_roundtrip_and_secret_semantics() -> No
             await uow.config.set_mqtt(MqttConfig(enabled=True, host="mq2", password=None))
             await uow.config.set_esphome(EsphomeConfig(host="door2", api_key=None))
         async with uow_factory() as uow:
-            assert (await uow.config.get_mqtt()).password == "pw"
-            assert (await uow.config.get_esphome()).api_key == "key-1"
+            resp = await uow.config.get_mqtt()
+            assert resp.password == "pw"
+            resp = await uow.config.get_esphome()
+            assert resp.api_key == "key-1"
             await uow.config.set_esphome(EsphomeConfig(host="door2", api_key=""))
         async with uow_factory() as uow:
-            assert (await uow.config.get_esphome()).api_key is None
+            resp = await uow.config.get_esphome()
+            assert resp.api_key is None
 
 
 async def test_passkey_repository_lifecycle() -> None:
@@ -173,7 +188,8 @@ async def test_passkey_repository_lifecycle() -> None:
             )
         async with uow_factory() as uow:
             assert (await uow.passkeys.get_by_credential_id("cred-1")) == first
-            assert await uow.passkeys.get_by_credential_id("missing") is None
+            result = await uow.passkeys.get_by_credential_id("missing")
+            assert result is None
             assert [p.credential_id for p in await uow.passkeys.list_for_user(user.id)] == [
                 "cred-1",
                 "cred-2",
@@ -229,7 +245,8 @@ async def test_outbox_claim_done_and_failure_paths() -> None:
         async with uow_factory() as uow:
             claimed = await uow.outbox.claim_pending(limit=10)
             assert [e.id for e in claimed] == [e.id for e in entries]
-            assert await uow.outbox.claim_pending(limit=10) == []  # already CLAIMED
+            reclaimed = await uow.outbox.claim_pending(limit=10)
+            assert reclaimed == []  # already CLAIMED
         async with uow_factory() as uow:
             await uow.outbox.mark_done(entries[0].id)
             await uow.outbox.mark_failed(entries[1].id)  # retryable: back to PENDING
