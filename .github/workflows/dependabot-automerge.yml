@@ -1,11 +1,17 @@
 name: Dependabot auto-merge
 
 # Squash auto-merge for Dependabot patch/minor PRs once every required check is
-# green (the default-branch ruleset is the real gate: `ci` + `security` + merge
+# green (the default-branch ruleset is the real gate: required checks + merge
 # queue). Majors are never auto-merged: they get a label and wait for a person.
 # GITHUB_TOKEN only, no secrets. `pull_request` (not _target) runs the PR's own
 # workflow with a read-only token by default; the explicit permissions below are
-# what lets this job enable auto-merge.
+# what lets this job enable auto-merge and enqueue the PR.
+#
+# Merge queue: GitHub arms auto-merge on a queue-protected branch but, when the
+# arming job's token is GITHUB_TOKEN, never adds the PR to the queue itself
+# (observed: armed PRs stayed CLEAN and idle). So after arming, this job waits
+# for the required checks and enqueues the PR explicitly. Without a merge queue
+# GitHub merges the PR on its own and the job just finds it already MERGED.
 
 on:
   pull_request:
@@ -17,9 +23,9 @@ jobs:
     name: Enable auto-merge
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     permissions:
-      contents: write # enable auto-merge
+      contents: write # enable auto-merge / enqueue
       pull-requests: write # label / merge
     steps:
       - name: Fetch Dependabot metadata
@@ -33,7 +39,37 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+        run: |
+          set -euo pipefail
+          gh pr merge --auto --squash "$PR_URL"
+
+          # Wait for the required checks; leave the PR alone if one fails.
+          if ! gh pr checks "$PR_URL" --required --watch --interval 30; then
+            echo "::notice::required checks did not pass; not enqueueing"
+            exit 0
+          fi
+
+          state="$(gh pr view "$PR_URL" --json state --jq .state)"
+          if [ "$state" != "OPEN" ]; then
+            echo "PR is $state; nothing to enqueue"
+            exit 0
+          fi
+
+          # '$' in the GraphQL text is not a shell expansion
+          # shellcheck disable=SC2016
+          read -r node_id queued < <(gh api graphql \
+            -f query='query($url:URI!){resource(url:$url){... on PullRequest{id mergeQueueEntry{state}}}}' \
+            -f url="$PR_URL" \
+            --jq '.data.resource | "\(.id) \(.mergeQueueEntry.state // "none")"')
+          if [ "$queued" != "none" ]; then
+            echo "PR is already in the merge queue ($queued)"
+            exit 0
+          fi
+
+          # shellcheck disable=SC2016
+          gh api graphql \
+            -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{state position}}}' \
+            -f id="$node_id"
 
       - name: Flag major updates for review
         if: steps.meta.outputs.update-type == 'version-update:semver-major'
