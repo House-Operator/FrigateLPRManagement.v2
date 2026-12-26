@@ -51,13 +51,13 @@ async def _read_capped_body(request: Request) -> bytes:
     """Read the request body, refusing anything over the import size cap."""
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_IMPORT_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "file too large")
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "file too large")
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
         if size > MAX_IMPORT_BYTES:
-            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "file too large")
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "file too large")
         chunks.append(chunk)
     return b"".join(chunks)
 

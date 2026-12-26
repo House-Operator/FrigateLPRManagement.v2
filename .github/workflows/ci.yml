@@ -47,7 +47,7 @@ jobs:
         run: uv run pytest tests/release --no-cov
 
   unit:
-    name: Unit tests + coverage gate
+    name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -62,15 +62,19 @@ jobs:
       - run: uv sync --frozen
       - name: Generate a valid Fernet ENCRYPTION_KEY
         run: echo "ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
-      - name: Unit tests (pure policies/services, no I/O) with coverage gate
-        run: uv run pytest tests/unit --cov=app/domain --cov-report=term-missing --cov-report=xml --cov-fail-under=80
+      - name: Unit tests (in-memory fakes, no I/O)
+        env:
+          COVERAGE_FILE: .coverage.unit
+        run: uv run pytest tests/unit --cov=app --cov-report= --cov-fail-under=0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-xml
-          path: coverage.xml
+          name: coverage-unit
+          path: .coverage.unit
+          include-hidden-files: true
+          retention-days: 7
 
   integration:
-    name: Integration + e2e smoke
+    name: Integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -110,15 +114,121 @@ jobs:
       - run: uv sync --frozen
       - name: Generate a valid Fernet ENCRYPTION_KEY
         run: echo "ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
-      - name: Integration tests
-        run: uv run pytest tests/integration -q
-      - name: E2E smoke tests
-        run: uv run pytest tests/e2e -q
+      - name: Integration tests (real Postgres + Redis)
+        env:
+          COVERAGE_FILE: .coverage.integration
+        run: uv run pytest tests/integration --cov=app --cov-report= --cov-fail-under=0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-integration
+          path: .coverage.integration
+          include-hidden-files: true
+          retention-days: 7
 
-  docker:
-    name: Docker image builds
+  e2e:
+    name: E2E tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: lpr
+          POSTGRES_PASSWORD: lpr
+          POSTGRES_DB: frigate_lpr
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lpr -d frigate_lpr"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+      mosquitto:
+        image: eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+        ports: ["1883:1883"]
+    env:
+      APP_ENV: dev
+      DATABASE_URL: postgresql+asyncpg://lpr:lpr@localhost:5432/frigate_lpr
+      REDIS_URL: redis://localhost:6379/0
+      SNAPSHOT_DIR: /tmp/snapshots
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --frozen
+      - name: Generate a valid Fernet ENCRYPTION_KEY
+        run: echo "ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
+      - name: E2E tests (full ASGI app, real Postgres + Redis + MQTT)
+        env:
+          COVERAGE_FILE: .coverage.e2e
+        run: uv run pytest tests/e2e --cov=app --cov-report= --cov-fail-under=0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-e2e
+          path: .coverage.e2e
+          include-hidden-files: true
+          retention-days: 7
+
+  coverage:
+    name: Coverage gate (90%)
+    needs: [unit, integration, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv python install 3.13
+      - run: uv sync --frozen
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - name: Combine the three layers and enforce the gate
+        # fail_under (90) lives in pyproject [tool.coverage.report]; the gate is on the
+        # union of unit + integration + e2e over the whole `app` package.
+        run: |
+          uv run coverage combine .coverage.unit .coverage.integration .coverage.e2e
+          uv run coverage report
+          uv run coverage xml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-xml
+          path: coverage.xml
+
+  docker:
+    name: Docker image build + container smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: lpr
+          POSTGRES_PASSWORD: lpr
+          POSTGRES_DB: frigate_lpr
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lpr -d frigate_lpr"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,6 +243,58 @@ jobs:
           tags: frigate-lpr:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Start the image against real Postgres + Redis
+        # The distroless image runs migrations in its entrypoint, then serves the app.
+        # Host networking reaches the service containers on localhost.
+        run: |
+          set -euo pipefail
+          ENCRYPTION_KEY="$(python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+          docker run -d --name lpr --network host \
+            -e APP_ENV=dev \
+            -e SECRET_KEY=ci-secret-key-ci-secret-key-ci-secret-key-0123456789 \
+            -e ENCRYPTION_KEY="$ENCRYPTION_KEY" \
+            -e DATABASE_URL=postgresql+asyncpg://lpr:lpr@127.0.0.1:5432/frigate_lpr \
+            -e REDIS_URL=redis://127.0.0.1:6379/0 \
+            -e ADMIN_EMAIL=smoke@example.com -e ADMIN_PASSWORD=container-smoke-pass-1 \
+            -e COOKIE_SECURE=false \
+            frigate-lpr:ci
+      - name: Probe the running container
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:8000
+          # Print the response on any failed expectation so the cause is visible in the log.
+          fail() { echo "::error::$1"; echo "--- response ---"; echo "$2"; exit 1; }
+          code=000
+          for _ in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' "$base/health/ready" || true)"
+            [ "$code" = "200" ] && break
+            sleep 2
+          done
+          [ "$code" = "200" ] || fail "/health/ready never became 200 (last: $code)" ""
+          live="$(curl -sS -w ' [HTTP %{http_code}]' "$base/health/live")"
+          grep -q 'HTTP 200' <<<"$live" || fail "/health/live is not 200" "$live"
+          status="$(curl -sS -w ' [HTTP %{http_code}]' "$base/health/status")"
+          grep -Eq '"operational":\s*true.*HTTP 200' <<<"$status" || fail "/health/status is not operational" "$status"
+          # The login page renders and the API refuses anonymous access.
+          page="$(curl -sS -o /dev/null -w '%{http_code}' "$base/login")"
+          [ "$page" = "200" ] || fail "/login returned $page" ""
+          anon="$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/v1/plates")"
+          [ "$anon" = "401" ] || fail "anonymous /api/v1/plates returned $anon, expected 401" ""
+          # A real login with the bootstrap admin the container created from ADMIN_EMAIL /
+          # ADMIN_PASSWORD, against the freshly migrated database. A password-only session is
+          # restricted to the viewer role by default (privileged roles need a passkey), so assert
+          # on the account, not the role.
+          login="$(curl -sS -w ' [HTTP %{http_code}]' -H 'content-type: application/json' \
+            -d '{"email":"smoke@example.com","password":"container-smoke-pass-1"}' \
+            "$base/api/v1/auth/login")"
+          grep -Eq '"email":\s*"smoke@example.com".*HTTP 200' <<<"$login" \
+            || fail "bootstrap-admin login failed" "$login"
+      - name: Container logs
+        if: always()
+        run: docker logs lpr 2>&1 | tail -80 || true
+      - name: Stop the container
+        if: always()
+        run: docker rm -f lpr || true
 
   chart:
     name: Helm chart lint + render
@@ -212,6 +374,50 @@ jobs:
           fi
           echo "guard fired as expected"
 
+  compat-k8s:
+    name: compat (kubernetes ${{ matrix.k8s }} / ${{ matrix.values }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        k8s: ["1.30.0", "1.31.0", "1.32.0", "1.33.0", "1.34.0"]
+        values: [monolith, split, sealed]
+    env:
+      HELM_VERSION: "v3.22.2"
+      KUBECONFORM_VERSION: "v0.6.7"
+      HELM_SHA256: "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd"
+      KUBECONFORM_SHA256: "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73"
+      CHART: charts/frigate-lpr
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install helm + kubeconform (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -fsSLo helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz && sudo mv linux-amd64/helm /usr/local/bin/helm
+          curl -fsSLo kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
+          tar -xzf kubeconform.tgz && sudo mv kubeconform /usr/local/bin/kubeconform
+      - name: Render + validate against this Kubernetes version
+        env:
+          K8S_VERSION: ${{ matrix.k8s }}
+          VALUES_NAME: ${{ matrix.values }}
+        run: |
+          set -euo pipefail
+          helm template t "$CHART" --values "$CHART/ci/${VALUES_NAME}-values.yaml" \
+            --namespace lpr --kube-version "$K8S_VERSION" > rendered.yaml
+          # The schema host is occasionally flaky: retry the whole validation, not the result.
+          for attempt in 1 2 3; do
+            kubeconform -ignore-missing-schemas -kubernetes-version "$K8S_VERSION" \
+              -summary -strict rendered.yaml && exit 0
+            echo "kubeconform attempt $attempt failed"; sleep 5
+          done
+          exit 1
+
   actionlint:
     name: actionlint (workflows)
     runs-on: ubuntu-latest
@@ -234,7 +440,7 @@ jobs:
 
   ci:
     name: ci
-    needs: [static, unit, integration, docker, chart, actionlint]
+    needs: [static, unit, integration, e2e, coverage, docker, chart, compat-k8s, actionlint]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -29,8 +29,11 @@ test-unit: ## Fast pure-policy unit tests (no I/O)
 test-integration: ## Integration tests (needs postgres + redis)
 	uv run pytest tests/integration -q
 
-test: ## All tests with coverage gate
-	uv run pytest
+test: ## All three layers with the 90% coverage gate (needs postgres + redis, see `make services`)
+	uv run pytest --cov=app
+
+e2e: ## E2E tests (needs postgres + redis)
+	uv run pytest tests/e2e -q
 
 cov: ## Tests with coverage report
 	uv run pytest --cov=app --cov-report=term-missing
