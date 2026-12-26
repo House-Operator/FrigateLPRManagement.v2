@@ -324,15 +324,28 @@ GitHub Actions (SHA-pinned). Dependabot is the only updater.
 ## Testing & quality gates
 
 ```bash
-make check        # ruff + mypy-strict + import-linter + pytest (everything CI runs)
-make test-unit    # fast pure-policy / service unit tests (no I/O)
-make test-integration   # needs postgres + redis
+make check              # ruff + mypy-strict + import-linter + the full test ladder (needs services)
+make test-unit          # fast unit tests: in-memory fakes, fakeredis, no network
+make test-integration   # repositories + WebAuthn on a real Postgres (DATABASE_URL, REDIS_URL)
+make e2e                # the full ASGI app on real Postgres + Redis
 ```
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml), all actions SHA-pinned):
-lint + format-check, mypy-strict, import-linter contracts, unit tests with a
-coverage gate, integration + e2e against service containers, and a Docker image
-build.
+The ladder, as run by [`ci.yml`](.github/workflows/ci.yml) (all actions SHA-pinned; the single
+required check is the `ci` gate that aggregates every job):
+
+| Layer | What it proves | Where |
+|---|---|---|
+| Static | ruff, mypy strict, import-linter hexagonal contracts, actionlint | `static`, `actionlint` |
+| Unit | domain services/policies and the adapters (Redis, MQTT, ESPHome, storage) against in-memory doubles | `unit` |
+| Integration | SQLAlchemy repositories and the WebAuthn registration/login flow (software authenticator) on real Postgres | `integration` |
+| E2E | login, roles, plates, config, garage, recognitions, health and scheduled jobs through the real ASGI app | `e2e` |
+| Coverage gate | **90 %** line+branch over the whole `app` package, measured on the union of the three layers above (the NiceGUI page builders in `app/interfaces/ui` and the process entry modules are the documented exclusions in `pyproject.toml`) | `coverage` |
+| Container smoke | the built image starts, migrates, serves `/health/*`, `/login` and a real API login against Postgres + Redis | `docker` |
+| Chart compatibility | `helm template` + kubeconform against Kubernetes 1.30 – 1.34 for the monolith, split and sealed-secret values | `compat-k8s` |
+| Canary | weekly, informational: every dependency upgraded to its newest allowed release, full ladder re-run; opens one issue while it fails | `canary.yml` |
+
+Python is pinned to 3.13 by `requires-python` (`>=3.13,<3.14`), so there is no Python-version matrix;
+the compatibility axis that actually varies for this project is the Kubernetes version of the chart.
 
 ## Architecture
 

@@ -150,6 +150,9 @@ markers = [
 [tool.coverage.run]
 source = ["app"]
 branch = true
+# Documented exclusions: the three process entry modules (thin uvicorn/asyncio launchers; the
+# app they build is exercised end to end by tests/e2e) and the NiceGUI page builders (declarative
+# UI code that needs a browser; the HTTP API behind them is covered). Everything else is gated.
 omit = ["app/main.py", "app/ingest.py", "app/retention.py", "app/interfaces/ui/*"]
 
 [tool.coverage.report]

@@ -209,9 +209,26 @@ jobs:
           path: coverage.xml
 
   docker:
-    name: Docker image builds
+    name: Docker image build + container smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: lpr
+          POSTGRES_PASSWORD: lpr
+          POSTGRES_DB: frigate_lpr
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U lpr -d frigate_lpr"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,6 +243,45 @@ jobs:
           tags: frigate-lpr:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Start the image against real Postgres + Redis
+        # The distroless image runs migrations in its entrypoint, then serves the app.
+        # Host networking reaches the service containers on localhost.
+        run: |
+          set -euo pipefail
+          ENCRYPTION_KEY="$(python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+          docker run -d --name lpr --network host \
+            -e APP_ENV=dev \
+            -e SECRET_KEY=ci-secret-key-ci-secret-key-ci-secret-key-0123456789 \
+            -e ENCRYPTION_KEY="$ENCRYPTION_KEY" \
+            -e DATABASE_URL=postgresql+asyncpg://lpr:lpr@127.0.0.1:5432/frigate_lpr \
+            -e REDIS_URL=redis://127.0.0.1:6379/0 \
+            -e ADMIN_EMAIL=smoke@example.com -e ADMIN_PASSWORD=container-smoke-pass-1 \
+            -e COOKIE_SECURE=false \
+            frigate-lpr:ci
+      - name: Probe the running container
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health/ready || true)"
+            [ "$code" = "200" ] && break
+            sleep 2
+          done
+          [ "$code" = "200" ] || { echo "::error::/health/ready never became 200 (last: $code)"; exit 1; }
+          curl -fsS http://127.0.0.1:8000/health/live
+          curl -fsS http://127.0.0.1:8000/health/status | grep -q '"operational":true'
+          # The login page renders and the API refuses anonymous access.
+          curl -fsS -o /dev/null http://127.0.0.1:8000/login
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/plates)" = "401" ]
+          # A real login against the freshly migrated database.
+          curl -fsS -c jar.txt -H 'content-type: application/json' \
+            -d '{"email":"smoke@example.com","password":"container-smoke-pass-1"}' \
+            http://127.0.0.1:8000/api/v1/auth/login | grep -q '"role":"admin"'
+      - name: Container logs
+        if: always()
+        run: docker logs lpr 2>&1 | tail -80 || true
+      - name: Stop the container
+        if: always()
+        run: docker rm -f lpr || true
 
   chart:
     name: Helm chart lint + render
@@ -305,6 +361,50 @@ jobs:
           fi
           echo "guard fired as expected"
 
+  compat-k8s:
+    name: compat (kubernetes ${{ matrix.k8s }} / ${{ matrix.values }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        k8s: ["1.30.0", "1.31.0", "1.32.0", "1.33.0", "1.34.0"]
+        values: [monolith, split, sealed]
+    env:
+      HELM_VERSION: "v3.22.2"
+      KUBECONFORM_VERSION: "v0.6.7"
+      HELM_SHA256: "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd"
+      KUBECONFORM_SHA256: "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73"
+      CHART: charts/frigate-lpr
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install helm + kubeconform (pinned, checksum-verified)
+        run: |
+          set -euo pipefail
+          curl -fsSLo helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  helm.tgz" | sha256sum -c -
+          tar -xzf helm.tgz && sudo mv linux-amd64/helm /usr/local/bin/helm
+          curl -fsSLo kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tgz" | sha256sum -c -
+          tar -xzf kubeconform.tgz && sudo mv kubeconform /usr/local/bin/kubeconform
+      - name: Render + validate against this Kubernetes version
+        env:
+          K8S_VERSION: ${{ matrix.k8s }}
+          VALUES_NAME: ${{ matrix.values }}
+        run: |
+          set -euo pipefail
+          helm template t "$CHART" --values "$CHART/ci/${VALUES_NAME}-values.yaml" \
+            --namespace lpr --kube-version "$K8S_VERSION" > rendered.yaml
+          # The schema host is occasionally flaky: retry the whole validation, not the result.
+          for attempt in 1 2 3; do
+            kubeconform -ignore-missing-schemas -kubernetes-version "$K8S_VERSION" \
+              -summary -strict rendered.yaml && exit 0
+            echo "kubeconform attempt $attempt failed"; sleep 5
+          done
+          exit 1
+
   actionlint:
     name: actionlint (workflows)
     runs-on: ubuntu-latest
@@ -327,7 +427,7 @@ jobs:
 
   ci:
     name: ci
-    needs: [static, unit, integration, e2e, coverage, docker, chart, actionlint]
+    needs: [static, unit, integration, e2e, coverage, docker, chart, compat-k8s, actionlint]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
