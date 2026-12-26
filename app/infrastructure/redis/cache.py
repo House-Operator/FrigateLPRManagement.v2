@@ -96,7 +96,7 @@ class RedisPlateCache:
             async with self._r.pipeline(transaction=True) as pipe:
                 pipe.delete(_LABEL_HASH, _KNOWN_LABELS)
                 if mapping:
-                    pipe.hset(_LABEL_HASH, mapping=cast("dict[Any, Any]", mapping))
+                    pipe.hset(_LABEL_HASH, mapping=cast(dict[Any, Any], mapping))
                     pipe.sadd(_KNOWN_LABELS, *labels)
                 await pipe.execute()
         except RedisError as exc:
