@@ -1,0 +1,42 @@
+name: PR title
+
+# The squash-merge commit subject IS the PR title, and auto-release derives the next version
+# from it (feat -> minor, fix/perf/revert/security/deps -> patch, `!` -> breaking, the rest -> no
+# release). A title that is not a Conventional Commit would silently never ship, so say so on
+# the PR. Dependabot's own titles (deps:, deps(docker):, ci:) already conform.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  merge_group:
+
+permissions: {}
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a Conventional Commit title
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            echo "merge queue: the title was validated on the pull request"
+            exit 0
+          fi
+          pattern='^(feat|fix|perf|revert|security|deps|ci|chore|docs|test|build|refactor|style)(\([a-z0-9._/-]+\))?!?: .+'
+          if grep -Eq "$pattern" <<<"$PR_TITLE"; then
+            echo "ok: $PR_TITLE"
+          else
+            {
+              echo "::error title=PR title::'$PR_TITLE' is not a Conventional Commit title"
+              echo "Use: <type>[(scope)][!]: <summary>   e.g. 'fix(ingest): ignore duplicate events'"
+              echo "Types: feat fix perf revert security deps ci chore docs test build refactor style"
+              echo "feat = minor release, fix/perf/revert/security/deps = patch, '!' = breaking."
+            } >&2
+            exit 1
+          fi

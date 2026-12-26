@@ -36,13 +36,15 @@ jobs:
       - run: uv python install 3.13
       - run: uv sync --frozen
       - name: Ruff lint
-        run: uv run ruff check app tests
+        run: uv run ruff check app tests .github/scripts
       - name: Ruff format check
-        run: uv run ruff format --check app tests
+        run: uv run ruff format --check app tests .github/scripts
       - name: mypy (strict)
         run: uv run mypy app
       - name: import-linter contracts
         run: uv run lint-imports
+      - name: Release-script tests (.github/scripts/next_version.py)
+        run: uv run pytest tests/release --no-cov
 
   unit:
     name: Unit tests + coverage gate
