@@ -251,7 +251,6 @@ class GarageController:
         last_position: int | None = None
         last_change = start
         final = GarageActionStatus.PARTIAL
-        emitted = False
 
         try:
             while True:
@@ -295,13 +294,13 @@ class GarageController:
                     last_change = self._clock.now()
                 await asyncio.sleep(_POLL_INTERVAL_S)
             await self._emit(final, source, recognition_id, normalized, actor_id)
-            emitted = True
         except asyncio.CancelledError:
-            if not emitted:
-                with contextlib.suppress(Exception):
-                    await asyncio.shield(
-                        self._emit(final, source, recognition_id, normalized, actor_id)
-                    )
+            # Cancelled before the outcome was recorded: still emit it, shielded from
+            # the cancellation, then let the cancellation propagate.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(
+                    self._emit(final, source, recognition_id, normalized, actor_id)
+                )
             raise
 
     async def _emit(
