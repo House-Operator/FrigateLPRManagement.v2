@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import types
+
 import pytest
 from httpx import MockTransport, Request, Response
 from tests.e2e.helpers import client_for, login_and_rotate
@@ -130,7 +133,10 @@ async def test_startup_frigate_sync_retries_then_gives_up(
         raise TimeoutError
 
     monkeypatch.setattr(container.frigate_sync, "sync", failing)
-    monkeypatch.setattr("app.container.asyncio.wait_for", instant)
+    # Shim only the container's view of asyncio, never the real module (the lifespan
+    # teardown of this very test still needs the genuine wait_for).
+    shim = types.SimpleNamespace(**{**vars(asyncio), "wait_for": instant})
+    monkeypatch.setattr("app.container.asyncio", shim)
     await container._startup_frigate_sync()
     assert len(attempts) == 5  # every backoff step was tried
 
