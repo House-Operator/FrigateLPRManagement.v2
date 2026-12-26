@@ -34,6 +34,7 @@ jobs:
   image:
     name: Build + push image (multi-arch)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     environment: release # manual approval gate (required reviewers)
     permissions:
       contents: read
@@ -47,6 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0 # needed to verify the release commit is on main
       - name: Verify the release commit is on main
         run: |
@@ -118,6 +120,7 @@ jobs:
   chart:
     name: Package + push Helm chart
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: image
     permissions:
       contents: read
@@ -129,6 +132,8 @@ jobs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install helm (pinned)
         run: |
           set -euo pipefail
@@ -168,6 +173,7 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [image, chart]
     if: github.event_name == 'push' # only a real v* tag creates a Release
     permissions:
@@ -175,6 +181,8 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install helm (pinned)
         run: |
           set -euo pipefail

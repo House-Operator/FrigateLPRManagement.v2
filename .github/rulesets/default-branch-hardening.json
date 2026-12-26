@@ -2,13 +2,10 @@
   "name": "default-branch-hardening",
   "target": "branch",
   "enforcement": "active",
-  "bypass_actors": [],
-  "conditions": {
-    "ref_name": {
-      "include": ["~DEFAULT_BRANCH"],
-      "exclude": []
-    }
-  },
+  "bypass_actors": [
+    { "actor_id": 21012636, "actor_type": "Team", "bypass_mode": "pull_request" }
+  ],
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
   "rules": [
     { "type": "deletion" },
     { "type": "non_fast_forward" },
@@ -31,9 +28,31 @@
         "strict_required_status_checks_policy": true,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
-          { "context": "ci" },
-          { "context": "security" }
+          { "context": "ci", "integration_id": 15368 },
+          { "context": "security", "integration_id": 15368 }
         ]
+      }
+    },
+    { "type": "code_quality", "parameters": { "severity": "all" } },
+    {
+      "type": "code_scanning",
+      "parameters": {
+        "code_scanning_tools": [
+          { "tool": "CodeQL", "alerts_threshold": "errors", "security_alerts_threshold": "medium_or_higher" },
+          { "tool": "Trivy", "alerts_threshold": "errors", "security_alerts_threshold": "medium_or_higher" }
+        ]
+      }
+    },
+    {
+      "type": "merge_queue",
+      "parameters": {
+        "check_response_timeout_minutes": 60,
+        "grouping_strategy": "ALLGREEN",
+        "max_entries_to_build": 5,
+        "max_entries_to_merge": 5,
+        "merge_method": "SQUASH",
+        "min_entries_to_merge": 1,
+        "min_entries_to_merge_wait_minutes": 1
       }
     }
   ]

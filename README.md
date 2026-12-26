@@ -278,25 +278,25 @@ the app imports Frigate's plates into the DB, then adds DB plates that Frigate l
   This replaces the old `FRIGATE_CONFIG_SAVE_OPTION` / `app.frigate.configSaveOption` setting.
 - Frigate must expose the config API without auth (e.g. internal port 5000).
 
-## Dependency updates (Renovate)
+## Dependency updates (Dependabot)
 
-[`renovate.json5`](renovate.json5) keeps everything pinned in the repo current: Python deps
-(`pyproject.toml` + `uv.lock`, plus a weekly lock-file refresh), GitHub Actions (SHA-pinned),
-images in the `Dockerfile` / compose files / CI services / chart values (digest-pinned), and the
-CLI tools pinned in the workflows (uv, Trivy, Helm, kubeconform, actionlint).
+[`.github/dependabot.yml`](.github/dependabot.yml) keeps the repo current: Python deps
+(`pyproject.toml` + `uv.lock`), the `Dockerfile` and `docker-compose.yml` images (digest-pinned) and
+GitHub Actions (SHA-pinned). Dependabot is the only updater.
 
-- Needs the [Renovate GitHub App](https://github.com/apps/renovate) installed on the repo.
-- Update PRs open **Mondays before 07:00 (Europe/Sofia)**, grouped (`python-deps`,
-  `github-actions`). **Vulnerability fixes open immediately.**
-- **Automerge:** Renovate merges digest/pin/patch updates, minor updates of non-0.x packages, and
-  the weekly lock-file refresh by itself, but only after the required `ci` and `security` checks
-  pass (ruleset on `main`) and the release is at least 3 days old. Majors, 0.x minors and the
-  checksum-pinned tools are left for a person to review and merge.
+- Update PRs open **Mondays at 05:00 (Europe/Sofia)** once a release is 7 days old
+  (security updates ignore that delay and open immediately). Minor + patch updates of an
+  ecosystem arrive as one grouped PR; **major updates arrive as individual PRs**.
+- **Auto-merge:** [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) enables
+  squash auto-merge for patch and minor PRs; GitHub merges them only after the required `ci` and
+  `security` checks pass (ruleset on `main`). Majors get a `major` label and wait for a person.
 - Deliberately held back: Python minor/major (we are on 3.13), datastore majors
   (postgres/redis/mosquitto need a data migration), Helm 4.
-- Tools pinned with a tarball checksum (Trivy, Helm, kubeconform, actionlint) get a PR labelled
-  `needs-checksum`: CI fails by design until the matching `*_SHA256` is updated in the same PR.
-- The Dependency Dashboard issue lists everything pending.
+- Not covered by Dependabot, so bump by hand: the tool versions pinned with a tarball checksum in the
+  workflows (uv, Trivy, Helm, kubeconform, actionlint — update the matching `*_SHA256` in the same PR),
+  the `uv` image in the `Dockerfile`'s `COPY --from`, and the postgres digest in the chart values and
+  CI service containers.
+- Known vulnerabilities without an upstream fix (orjson) are listed in `security.yml` with a review date.
 
 ## Testing & quality gates
 
