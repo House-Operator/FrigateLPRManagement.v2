@@ -284,7 +284,7 @@ the app imports Frigate's plates into the DB, then adds DB plates that Frigate l
 (`pyproject.toml` + `uv.lock`), the `Dockerfile` and `docker-compose.yml` images (digest-pinned) and
 GitHub Actions (SHA-pinned). Dependabot is the only updater.
 
-- Update PRs open **Mondays at 05:00 (Europe/Sofia)** once a release is 3 days old
+- Update PRs open **Mondays at 05:00 (Europe/Sofia)** once a release is 7 days old
   (security updates ignore that delay and open immediately). Minor + patch updates of an
   ecosystem arrive as one grouped PR; **major updates arrive as individual PRs**.
 - **Auto-merge:** [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) enables

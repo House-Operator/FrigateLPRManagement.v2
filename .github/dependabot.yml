@@ -1,7 +1,7 @@
 version: 2
 
 # Dependabot is the single dependency updater for this repo (Renovate was removed).
-# Weekly on Monday morning (Europe/Sofia); a new release must be 3 days old before a
+# Weekly on Monday morning (Europe/Sofia); a new release must be 7 days old before a
 # version PR opens (security updates ignore the cooldown). Minor + patch updates of an
 # ecosystem arrive as one grouped PR; MAJOR updates arrive as individual PRs and are never
 # auto-merged (.github/workflows/dependabot-automerge.yml).
@@ -15,7 +15,7 @@ updates:
       time: "05:00"
       timezone: "Europe/Sofia"
     cooldown:
-      default-days: 3
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps"
@@ -36,7 +36,7 @@ updates:
       time: "05:00"
       timezone: "Europe/Sofia"
     cooldown:
-      default-days: 3
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(docker)"
@@ -66,7 +66,7 @@ updates:
       time: "05:00"
       timezone: "Europe/Sofia"
     cooldown:
-      default-days: 3
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(docker)"
@@ -95,7 +95,7 @@ updates:
       time: "05:00"
       timezone: "Europe/Sofia"
     cooldown:
-      default-days: 3
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"

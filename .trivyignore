@@ -1,0 +1,8 @@
+# Accepted risk: orjson 3.13.0 (transitive via nicegui) is the latest release and its advisories
+# have no patched version as of 2026-12-26. The ignores expire on their own: after 2027-01-26 the
+# gate goes red again until each one is reviewed (remove it once a fixed orjson ships).
+# Same advisories are ignored in security.yml's pip-audit step (GHSA-x24x-6cph-g679, GHSA-8w9h-qcf8-jg86,
+# GHSA-gxwc-9pfr-x84p, GHSA-xx49-6mph-j9xm); the Dependabot alerts stay open.
+CVE-2026-120506 exp:2027-01-26
+CVE-2026-111182 exp:2027-01-26
+CVE-2026-111186 exp:2027-01-26
