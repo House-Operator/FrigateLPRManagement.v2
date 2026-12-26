@@ -1,16 +1,30 @@
 version: 2
+
+# Dependabot is the single dependency updater for this repo (Renovate was removed).
+# Weekly on Monday morning (Europe/Sofia); a new release must be 3 days old before a
+# version PR opens (security updates ignore the cooldown). Minor + patch updates of an
+# ecosystem arrive as one grouped PR; MAJOR updates arrive as individual PRs and are never
+# auto-merged (.github/workflows/dependabot-automerge.yml).
 updates:
   # Python dependencies (pyproject.toml + uv.lock).
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Sofia"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
     commit-message:
       prefix: "deps"
+    labels:
+      - "dependencies"
+      - "python:uv"
     groups:
-      python-deps:
-        patterns: ["*"]
+      minor-and-patch:
+        update-types: ["minor", "patch"]
 
   # Container base images in the Dockerfile (pinned by digest — keeps the
   # distroless base fresh as debian ships fixes for currently-unfixed CVEs).
@@ -18,8 +32,20 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Sofia"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(docker)"
+    labels:
+      - "dependencies"
+      - "docker"
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
     ignore:
       # Stay on Python 3.13 (pyproject requires >=3.13,<3.14) and debian13.
       # Keep DIGEST refreshes (security patches) but don't bump the minor/major
@@ -36,10 +62,23 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Sofia"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(docker)"
+    labels:
+      - "dependencies"
+      - "docker"
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
     ignore:
-      # Stay on the current major lines; digest refreshes still flow.
+      # Stay on the current major lines (datastore majors need a data migration);
+      # digest refreshes still flow.
       - dependency-name: "postgres"
         update-types:
           ["version-update:semver-major"]
@@ -52,8 +91,17 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Sofia"
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
+    labels:
+      - "dependencies"
+      - "github_actions"
     groups:
-      actions:
-        patterns: ["*"]
+      minor-and-patch:
+        update-types: ["minor", "patch"]
