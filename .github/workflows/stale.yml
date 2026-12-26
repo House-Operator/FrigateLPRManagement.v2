@@ -4,7 +4,7 @@ name: Stale
 #   - stale          : mark then close inactive issues/PRs (actions/stale)
 #   - prune-branches : warn on then delete long-abandoned branches
 # Hosted runners, GITHUB_TOKEN only (no Vault). Actions are SHA-pinned with a
-# version comment so Renovate (renovate.json5) keeps them fresh.
+# version comment so Dependabot (.github/dependabot.yml) keeps them fresh.
 # The schedule minute is off :00 to dodge GitHub's top-of-hour scheduled-run
 # congestion (which can delay a 0-minute cron by many minutes).
 
@@ -25,6 +25,7 @@ jobs:
   stale:
     name: Stale issues + PRs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       issues: write # label/comment/close issues
       pull-requests: write # label/comment/close PRs
@@ -59,6 +60,7 @@ jobs:
   prune-branches:
     name: Remove stale branches
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write # delete branches + post the stale-branch comment
       pull-requests: write # read open PRs (ignore-branches-with-open-prs) + comment
